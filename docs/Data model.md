@@ -1,0 +1,63 @@
+# Data Model
+
+Core types and their meaning. Version indicates when each type is introduced.
+
+## Types
+
+| Type                | Meaning                                                                  | Version |
+| ------------------- | ------------------------------------------------------------------------ | ------- |
+| `Role`              | A named category of permissions (for example `monitoring`, `admin`)      | v0.1    |
+| `AgentIdentity`     | Who is calling: agent ID and roles                                       | v0.1    |
+| `Tool`              | The target system (for example `ops`, `db`)                              | v0.1    |
+| `Operation`         | The action on a tool (for example `read_logs`)                           | v0.1    |
+| `ToolRequest`       | One request: request ID, timestamp, identity, tool, operation, arguments | v0.1    |
+| `Rule`              | Role, tool and operation as separate fields, with an effect              | v0.1    |
+| `Policy`            | A set of rules                                                           | v0.1    |
+| `Effect`            | `Allow`, `Deny` or `RequireApproval`                                     | v0.1    |
+| `Decision`          | The engine's answer: effect, reason and matched rule                     | v0.1    |
+| `AuditRecord`       | Request ID, caller, tool, operation, decision, reason, timestamp         | v0.2    |
+| `Sensitivity`       | Risk level of an operation, used to drive approval                       | v0.3    |
+| `UserIdentity`      | The human on whose behalf an agent acts                                  | later   |
+| `DelegationContext` | Grant from a user to an agent: scope, task, expiry                       | later   |
+
+## Identity model
+
+A human user and an AI agent are different principals.
+
+```text
+Human user
+    | delegates authority
+    v
+AI agent
+    | requests an operation
+    v
+Authorization engine
+```
+
+In v0.1 only `AgentIdentity` exists, and it is supplied by the trusted test harness. It is test data, not an authenticated identity.
+
+## Effective permissions
+
+An agent acting on behalf of a user may perform only what both the user's delegated authority and the agent's own capabilities permit, further narrowed by the task:
+
+$$P_{\text{effective}} = P_{\text{user delegated}} \cap P_{\text{agent}} \cap P_{\text{task}}$$
+
+Delegation must not amplify authority. Full delegation is not implemented in v0.1.
+
+## Decision reasons
+
+Denials carry a distinguishable reason so the audit log can explain them:
+
+| Reason              | Meaning                                         |
+| ------------------- | ----------------------------------------------- |
+| `UNKNOWN_TOOL`      | The tool is not registered                      |
+| `UNKNOWN_OPERATION` | The tool is registered but the operation is not |
+| `NO_MATCHING_RULE`  | No rule grants the request (default deny)       |
+| `EXPLICIT_DENY`     | A matching rule denies the request              |
+
+## Rule matching (v0.1)
+
+- Exact match on role, tool and operation
+- No wildcards
+- Deny overrides Allow
+- No matching rule results in Deny

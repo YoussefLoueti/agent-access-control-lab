@@ -13,6 +13,7 @@ This project explores how an independent security layer can control AI agent acc
 ## Problem Statement
 
 What happens when an increasingly capable AI agent can use almost any enterprise tool, but the enterprise cannot blindly trust the agent?
+Details: [docs/problem-statement.md](docs/problem-statement.md)
 
 ## Proposed Approach
 
@@ -33,6 +34,8 @@ The project will progressively explore:
 AI Agent → Access-Control Layer → Authorization Engine → MCP Server / Enterprise Tool
 ```
 
+See [docs/architecture.md](docs/architecture.md) for the full request flow and components.
+
 ## Planned technology stack
 
 - Rust
@@ -46,6 +49,20 @@ AI Agent → Access-Control Layer → Authorization Engine → MCP Server / Ente
 **Phase 1 — In progress**
 
 Initial implementation of identity models, tool requests, authorization decisions and RBAC tests.
+Current milestone: [docs/demo.md](docs/demo.md). Planned versions: [docs/roadmap.md](docs/roadmap.md).
+
+## Documentation
+
+| Document                                 | Description                                    |
+| ---------------------------------------- | ---------------------------------------------- |
+| [Architecture](docs/architecture.md)     | Components, request flow and design principles |
+| [Data model](docs/data-model.md)         | Core types and their meaning                   |
+| [Threat model](docs/threat-model.md)     | Trust boundaries and attack scenarios          |
+| [Demo](docs/demo.md)                     | First milestone and expected behavior          |
+| [Roadmap](docs/roadmap.md)               | Planned versions and future directions         |
+| [Decisions](docs/decisions.md)           | Design decisions and their rationale           |
+| [Research notes](docs/research-notes.md) | Related projects and comparisons               |
+| [Glossary](docs/glossary.md)             | Project terminology                            |
 
 ## Project Scope
 

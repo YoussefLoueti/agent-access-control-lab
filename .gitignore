@@ -13,3 +13,5 @@ audit/*.jsonl
 # OS / editor
 .DS_Store
 .zed/
+
+CONTEXT.md
