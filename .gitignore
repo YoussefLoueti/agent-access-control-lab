@@ -1,0 +1,15 @@
+# Rust build output
+/target
+
+# Secrets and local config
+.env
+*.pem
+*.key
+
+# Logs and local audit output
+*.log
+audit/*.jsonl
+
+# OS / editor
+.DS_Store
+.zed/
