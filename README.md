@@ -13,7 +13,7 @@ This project explores how an independent security layer can control AI agent acc
 ## Problem Statement
 
 What happens when an increasingly capable AI agent can use almost any enterprise tool, but the enterprise cannot blindly trust the agent?
-Details: [docs/problem-statement.md](docs/problem-statement.md)
+Details: [docs/Problem statement.md](docs/Problem%20statement.md)
 
 ## Proposed Approach
 
@@ -49,20 +49,20 @@ See [docs/architecture.md](docs/architecture.md) for the full request flow and c
 **Phase 1 — In progress**
 
 Initial implementation of identity models, tool requests, authorization decisions and RBAC tests.
-Current milestone: [docs/demo.md](docs/demo.md). Planned versions: [docs/roadmap.md](docs/roadmap.md).
+Current milestone: [docs/Demo.md](docs/Demo.md). Planned versions: [docs/Roadmap.md](docs/Roadmap.md).
 
 ## Documentation
 
-| Document                                 | Description                                    |
-| ---------------------------------------- | ---------------------------------------------- |
-| [Architecture](docs/architecture.md)     | Components, request flow and design principles |
-| [Data model](docs/data-model.md)         | Core types and their meaning                   |
-| [Threat model](docs/threat-model.md)     | Trust boundaries and attack scenarios          |
-| [Demo](docs/demo.md)                     | First milestone and expected behavior          |
-| [Roadmap](docs/roadmap.md)               | Planned versions and future directions         |
-| [Decisions](docs/decisions.md)           | Design decisions and their rationale           |
-| [Research notes](docs/research-notes.md) | Related projects and comparisons               |
-| [Glossary](docs/glossary.md)             | Project terminology                            |
+| Document                                   | Description                                    |
+| ------------------------------------------ | ---------------------------------------------- |
+| [Architecture](docs/architecture.md)       | Components, request flow and design principles |
+| [Data model](docs/Data%20model.md)         | Core types and their meaning                   |
+| [Threat model](docs/Threat%20model.md)     | Trust boundaries and attack scenarios          |
+| [Demo](docs/Demo.md)                       | First milestone and expected behavior          |
+| [Roadmap](docs/Roadmap.md)                 | Planned versions and future directions         |
+| [Decisions](docs/Decisions.md)             | Design decisions and their rationale           |
+| [Research notes](docs/Research%20notes.md) | Related projects and comparisons               |
+| [Glossary](docs/Glossary.md)               | Project terminology                            |
 
 ## Project Scope
 

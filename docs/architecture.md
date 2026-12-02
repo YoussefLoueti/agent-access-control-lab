@@ -76,4 +76,4 @@ The decision is recorded before execution so that a crash mid-call does not lose
 
 ## Related documents
 
-[Data model](data-model.md) · [Threat model](threat-model.md) · [Decisions](decisions.md)
+[Data model](Data%20model.md) · [Threat model](Threat%20model.md) · [Decisions](Decisions.md)

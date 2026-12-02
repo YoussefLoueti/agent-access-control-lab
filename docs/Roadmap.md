@@ -3,6 +3,10 @@
 ## Versions
 
 - [ ] **v0.1** Authorization engine: core types, exact-match rules, deny-overrides, default deny, unit tests
+  - [x] Identity types (`Role`, `AgentId`, `AgentIdentity`)
+  - [ ] Authorization types (`ToolRequest`, `Decision`)
+  - [ ] Policy model (`Rule`, `Policy`, `Effect`)
+  - [ ] `PolicyEngine::evaluate` with tests
 - [ ] **v0.2** Audit log (JSONL), policy loading from file
 - [ ] **v0.3** Mock tool registry and executor, approval flow
 - [ ] **v0.4** MCP / HTTP gateway
@@ -26,3 +30,4 @@
 - Rate limits and budgets per agent
 - Approval requests showing exact operation and arguments
 - Evaluation suite of attack scenarios with measurable results
+- Permission versioning and revocation propagation (R-001)

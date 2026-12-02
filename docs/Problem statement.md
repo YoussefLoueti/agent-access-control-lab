@@ -35,4 +35,4 @@ An identity-aware security layer between agents and enterprise tools that:
 
 ## Related work
 
-See [research-notes.md](research-notes.md).
+See [research-notes.md](Research%20notes.md).

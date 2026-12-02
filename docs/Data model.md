@@ -36,6 +36,13 @@ Authorization engine
 
 In v0.1 only `AgentIdentity` exists, and it is supplied by the trusted test harness. It is test data, not an authenticated identity.
 
+### Identity invariants (v0.1)
+
+- `AgentId` and `Role` are non-empty
+- An `AgentIdentity` contains no duplicate roles
+- Fields are private; construction is validated
+- An identity is a representation of the caller, not proof of authentication, and not the source of truth for effective permissions (see R-001 in [decisions](decisions.md))
+
 ## Effective permissions
 
 An agent acting on behalf of a user may perform only what both the user's delegated authority and the agent's own capabilities permit, further narrowed by the task:

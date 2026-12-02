@@ -49,3 +49,31 @@ $$P_{\text{effective}} = P_{\text{user delegated}} \cap P_{\text{agent}} \cap P_
 **Rationale:** A delegation cannot outlive the authority it derives from. Waiting for expiry leaves a window of unwanted risk.
 
 **Consequence:** Delegation validity is checked at request time, not cached at grant time. For high-impact or production-affecting operations, an alert or human approval is recorded in the audit log. Applies when delegation is implemented.
+
+## D-008 Identity types are validated at construction
+
+**Decision:** `AgentId` and `Role` must be non-empty. An `AgentIdentity` rejects duplicate roles. Fields are private and accessible only through methods.
+
+**Rationale:** Invalid identities cannot exist, so downstream code never has to re-check them.
+
+**Consequence:** Normalization of role names (whitespace, case) is defined in the identity module and tested.
+
+---
+
+# Research Directions
+
+Open questions not scheduled for implementation.
+
+## R-001 Identity state and authorization state separation
+
+**Question:** Should an agent's in-memory identity be the source of truth for its permissions?
+
+**Observation:** Updating an agent's local role collection does not guarantee that all authorization instances have received a revocation.
+
+**Research direction:** Separate identity representation from effective authorization state. Investigate permission versioning, revocation propagation, cache invalidation and request-time authorization.
+
+**Security requirement:** Once a revocation is effective, subsequent authorization decisions must not rely on stale permissions.
+
+**Related:** D-007.
+
+**Status:** Future research. Not implemented in v0.1.

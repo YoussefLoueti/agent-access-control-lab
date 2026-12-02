@@ -31,10 +31,11 @@ Draft. To be extended as components are implemented.
 | Broad rule overrides a restrictive rule                       | Deny overrides Allow                                                                                              |
 | Request for an unregistered tool                              | Deny, audit, never forward                                                                                        |
 | Delegation amplifies authority                                | Effective permissions are an intersection                                                                         |
-| Stale delegation after user revocation                        | Grants are checked at request time; revocation takes effect on the next operation (see [decisions](decisions.md)) |
+| Stale delegation after user revocation                        | Grants are checked at request time; revocation takes effect on the next operation (see [decisions](Decisions.md)) |
 | Misleading approval prompt                                    | Approval displays exact tool, operation and arguments                                                             |
 | Audit tampering                                               | Append-only records; hash chaining planned                                                                        |
 | Policy file tampering                                         | Out of scope in v0.1; file integrity controls planned                                                             |
+| In-memory identity out of sync after revocation               | Authorization uses current permission state at request time (see R-001)                                           |
 
 ## Out of scope (v0.1)
 
