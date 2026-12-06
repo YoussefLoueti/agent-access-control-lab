@@ -1,22 +1,29 @@
-# First Demo
+# Planned Demo Scenario
+
+## Current implementation status
+
+The scenarios below describe the intended demonstration of the project.
+
+The current v0.1 implementation provides the identity, request, policy, and authorization decision components, including deterministic policy evaluation and default-deny behavior.
+
+The mock MCP server, tool execution, gateway orchestration, and durable audit logging are not implemented yet. These will be introduced in later milestones.
 
 ## Scenario
 
-A simulated agent with the `monitoring` role requests three operations. The authorization layer identifies the caller, checks the requested tool, evaluates permissions and records the decision.
+A simulated agent with the `monitoring` role submits three tool requests to the policy evaluation component. The engine evaluates each request against the configured policy and returns an authorization decision. The scenarios below illustrate the expected behavior of the authorization engine, not an implemented end-to-end execution flow.
 
 ```text
 Simulated agent
-    | requests three operations
+    | submits three requests
     v
-Authorization enforcement (Rust)
-    - identify the caller
-    - check the requested tool
-    - evaluate permissions
-    - record the decision
+Policy Engine (Rust)
+    - evaluates caller roles
+    - matches tool and operation
+    - applies policy precedence
     |
-    +-- ALLOW  ops.read_alerts       reaches the mock MCP server
-    +-- DENY   ops.restart_service   role lacks permission
-    +-- DENY   db.delete_database    explicit deny
+    +-- ALLOW  ops.read_alerts
+    +-- DENY   ops.restart_service
+    +-- DENY   db.delete_database
 ```
 
 ## Expected results
@@ -28,6 +35,8 @@ Authorization enforcement (Rust)
 | `db.delete_database`  | monitoring | DENY     | `EXPLICIT_DENY`     |
 
 Optional fourth case: a request for an unregistered tool, expected to be denied with `UNKNOWN_TOOL`.
+
+> Planned feature: The following describes the intended audit record structure. Durable audit logging is not implemented in v0.1.
 
 ## Audit record format
 

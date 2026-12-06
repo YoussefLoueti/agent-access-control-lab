@@ -74,6 +74,32 @@ The decision is recorded before execution so that a crash mid-call does not lose
 9. Delegation must not amplify authority.
 10. Secrets stay outside the agent (planned).
 
+## Implementation status
+
+This document describes the intended architecture of Agent Access Control Lab.
+
+**Current v0.1 implementation:**
+
+- Agent identity and role representation.
+- Tool requests and authorization decisions.
+- Policy and rule definitions.
+- Deterministic policy evaluation.
+- Default-deny behavior.
+- Explicit Deny precedence over RequireApproval and Allow.
+- Integration tests for core authorization scenarios.
+
+**Not implemented yet:**
+
+- Gateway orchestration.
+- Tool registry and tool execution.
+- MCP transport integration.
+- Durable audit logging.
+- Human approval workflow.
+- Authenticated user and agent identity.
+- Delegation and credential management.
+
+These components describe the planned architecture and will be introduced in later milestones.
+
 ## Related documents
 
 [Data model](Data%20model.md) · [Threat model](Threat%20model.md) · [Decisions](Decisions.md)

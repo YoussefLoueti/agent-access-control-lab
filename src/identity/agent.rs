@@ -11,7 +11,7 @@ impl Role {
             return Err(IdentityError::EmptyRoleName);
         }
 
-        Ok(Self(name))
+        Ok(Self(name.trim().to_owned()))
     }
 
     pub fn as_str(&self) -> &str {
@@ -30,7 +30,7 @@ impl AgentId {
             return Err(IdentityError::EmptyAgentId);
         }
 
-        Ok(Self(id))
+        Ok(Self(id.trim().to_owned()))
     }
 
     pub fn as_str(&self) -> &str {
