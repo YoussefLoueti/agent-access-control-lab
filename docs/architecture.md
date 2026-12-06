@@ -52,7 +52,7 @@ The decision is recorded before execution so that a crash mid-call does not lose
 | ---------- | ------------------------------------------------------------- | --------------------------------------- |
 | `identity` | Representing who is calling                                   | Authenticating the caller (v0.1)        |
 | `authz`    | Request and Decision types, the entry point for authorization | Reading policy files, executing tools   |
-| `policy`   | Rule model, matching, evaluation                              | MCP, HTTP, logging                      |
+| `policy`   | Rule model, matching, stateless deterministic evaluation      | MCP, HTTP, logging                      |
 | `audit`    | Append-only records of requests and decisions                 | Making or changing decisions            |
 | `approval` | Human approval flow                                           | Deciding which operations are sensitive |
 | `tools`    | Tool registry, mock and real tool calls                       | Authorization                           |

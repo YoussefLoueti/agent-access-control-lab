@@ -63,6 +63,7 @@ Current milestone: [docs/Demo.md](docs/Demo.md). Planned versions: [docs/Roadmap
 | [Decisions](docs/Decisions.md)             | Design decisions and their rationale           |
 | [Research notes](docs/Research%20notes.md) | Related projects and comparisons               |
 | [Glossary](docs/Glossary.md)               | Project terminology                            |
+| [Future work](docs/future-work.md)         | Deferred features and research directions      |
 
 ## Project Scope
 

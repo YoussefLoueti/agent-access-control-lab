@@ -17,3 +17,5 @@
 | Credential broker             | A component that holds secrets so the agent never sees them                                                              |
 | MCP                           | Model Context Protocol, a standard for connecting agents to tools                                                        |
 | Effective authorization state | The current set of permissions that applies to a caller at decision time, kept separate from the identity representation |
+| TOCTOU                        | Time-of-check/time-of-use: permissions change between the authorization check and execution                              |
+| Policy snapshot               | An immutable version of a policy used for a set of decisions                                                             |

@@ -24,18 +24,21 @@ Draft. To be extended as components are implemented.
 
 ## Threat scenarios
 
-| Scenario                                                      | Mitigation                                                                                                        |
-| ------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
-| Prompt injection causes a request for an unintended operation | Authorization is independent of the agent's reasoning                                                             |
-| Agent claims a higher role                                    | Identity is established by the gateway, not by the agent                                                          |
-| Broad rule overrides a restrictive rule                       | Deny overrides Allow                                                                                              |
-| Request for an unregistered tool                              | Deny, audit, never forward                                                                                        |
-| Delegation amplifies authority                                | Effective permissions are an intersection                                                                         |
-| Stale delegation after user revocation                        | Grants are checked at request time; revocation takes effect on the next operation (see [decisions](Decisions.md)) |
-| Misleading approval prompt                                    | Approval displays exact tool, operation and arguments                                                             |
-| Audit tampering                                               | Append-only records; hash chaining planned                                                                        |
-| Policy file tampering                                         | Out of scope in v0.1; file integrity controls planned                                                             |
-| In-memory identity out of sync after revocation               | Authorization uses current permission state at request time (see R-001)                                           |
+| Scenario                                                                               | Mitigation                                                                                                        |
+| -------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
+| Prompt injection causes a request for an unintended operation                          | Authorization is independent of the agent's reasoning                                                             |
+| Agent claims a higher role                                                             | Identity is established by the gateway, not by the agent                                                          |
+| Broad rule overrides a restrictive rule                                                | Deny overrides Allow                                                                                              |
+| Request for an unregistered tool                                                       | Deny, audit, never forward                                                                                        |
+| Delegation amplifies authority                                                         | Effective permissions are an intersection                                                                         |
+| Stale delegation after user revocation                                                 | Grants are checked at request time; revocation takes effect on the next operation (see [decisions](Decisions.md)) |
+| Misleading approval prompt                                                             | Approval displays exact tool, operation and arguments                                                             |
+| Audit tampering                                                                        | Append-only records; hash chaining planned                                                                        |
+| Policy file tampering                                                                  | Out of scope in v0.1; file integrity controls planned                                                             |
+| Operation passes authorization, then permissions are revoked before execution (TOCTOU) | Future: revalidation for sensitive operations (see future-work.md)                                                |
+| Conflicting rules across a caller's roles                                              | Most restrictive effect wins (D-009)                                                                              |
+| Ambiguous matched-rule reporting                                                       | Duplicate rule IDs rejected (D-011)                                                                               |
+| In-memory identity out of sync after revocation                                        | Request-time authorization (R-001)                                                                                |
 
 ## Out of scope (v0.1)
 
