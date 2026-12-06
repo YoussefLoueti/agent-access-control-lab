@@ -7,7 +7,7 @@
   - [x] Authorization types (`ToolRequest`, `Decision`)
   - [x] Policy model (`Rule`, `Policy`, `Effect`)
   - [x] `PolicyEngine::evaluate` with tests
-  - [ ] Unit tests covering the demo scenarios and edge cases
+  - [x] Integration tests covering core policy scenarios (13 passing)
   - [ ] Demo runner in `main.rs`
 - [ ] **v0.2** Audit log (JSONL), policy loading from file
 - [ ] **v0.3** Mock tool registry and executor, approval flow
