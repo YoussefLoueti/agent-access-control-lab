@@ -26,6 +26,8 @@ Core types, their meaning, and the version in which they were introduced.
 | `Sensitivity`       | Risk level of an operation, intended to help drive approval decisions               | v0.3    |
 | `UserIdentity`      | The human on whose behalf an agent acts                                             | later   |
 | `DelegationContext` | Grant from a user to an agent, including scope, task, and expiry                    | later   |
+| `ExecutionResult`   | Result of a mock tool execution: request ID, tool, operation and JSON output        | v0.3    |
+| `ExecutionError`    | Error returned when a mock operation or its arguments are unsupported or invalid    | v0.3    |
 
 ## Identity model
 
@@ -155,6 +157,20 @@ An explicit denial therefore takes precedence over both approval requirements an
 - An identity represents the caller, not proof of authentication or the source of truth for effective permissions (R-001).
 - The authorization engine uses deterministic rule evaluation; an AI model does not make authorization decisions.
 - The default authorization outcome is deny.
+
+## Mock execution
+
+`MockToolExecutor` simulates supported tool operations without contacting
+external services.
+
+The initial implementation supports `database.read`, which expects an
+object containing a non-empty string `table` argument.
+
+`ExecutionResult` preserves the original request ID, tool and operation,
+along with the simulated JSON output.
+
+The executor does not perform authorization. Its API must only be called
+by trusted orchestration after the required security checks.
 
 ## Related documents
 

@@ -23,9 +23,9 @@
   - [ ] Integrate policy loading and audit logging into a running gateway
 
 - [ ] **v0.3 — Tool Registry, Execution, and Approval**
-  - [ ] Mock tool registry
-  - [ ] Tool and operation registration and validation
-  - [ ] Mock tool executor
+  - [x] Mock tool registry
+  - [x] Tool and operation registration and validation
+  - [x] Mock tool executor
   - [ ] Connect authorization decisions to execution behavior
   - [ ] Human approval workflow for `RequireApproval`
   - [ ] Record execution outcomes in the audit trail

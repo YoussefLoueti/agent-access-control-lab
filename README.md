@@ -37,7 +37,7 @@ The core principle:
 
 **The agent requests. The security layer decides. The system records.**
 
-### Current Implementation — v0.2
+### Current Implementation — v0.3
 
 ```mermaid
 flowchart TB
@@ -92,18 +92,25 @@ The diagram represents the current components and their relationships. They are 
 - Local JSONL audit file writing.
 - Appending multiple records without overwriting previous entries.
 
+**Tool registry and mock execution (v0.3 — component level)**
+
+- In-memory registry of tools and supported operations.
+- Validation of registered tools and operations.
+- Mock execution of supported operations.
+- Structured execution results.
+- Argument validation for the initial mock operation.
+- Component-level tests.
+
 ### Current limitations
 
 The current implementation evaluates authorization requests and records decisions, but it is not yet a complete security gateway.
 
 It does not yet provide:
 
-- Gateway orchestration.
-- Actual tool execution.
-- A tool registry and operation validation.
-- MCP server communication.
-- Authenticated agent or user identities.
+- Gateway orchestration connecting the components.
+- Real tool execution and MCP server communication.
 - Human approval workflow.
+- End-to-end execution flow.
 - Centralized or tamper-resistant audit storage.
 - Live policy reload or atomic policy activation.
 
@@ -111,7 +118,7 @@ It does not yet provide:
 
 Explore the architecture at different stages:
 
-- [Current Architecture — v0.1](docs/diagrams/v0.2-current.md)
+- [Current Architecture — v0.2](docs/diagrams/v0.2-current.md)
 - [v0.3 Architecture](docs/diagrams/v0.3-next.md)
 - [Target Architecture](docs/diagrams/target-architecture.md)
 - [Detailed Architecture](docs/architecture.md)
@@ -134,11 +141,13 @@ Explore the architecture at different stages:
 
 ## Development Status
 
-**Current milestone: v0.2 — Audit Logging and Policy Configuration**
+**Current milestone: v0.3 — Mock Tool Registry and Controlled Execution**
 
-The v0.2 implementation is complete at the component level. Documentation alignment and milestone release housekeeping are the remaining steps.
+The v0.3 registry and mock executor components are implemented and tested
+individually. Component orchestration, registry-rejection audit integration,
+and human approval remain in progress.
 
-The next milestone focuses on a mock tool registry, controlled execution, and human approval.
+Real MCP/API integrations are planned for a later milestone.
 
 - [Demo Scenario](docs/Demo.md)
 - [Development Roadmap](docs/Roadmap.md)

@@ -155,6 +155,22 @@ This document describes both the intended architecture and the implementation bo
 - Rejection of duplicate rule IDs.
 - Tests for policy loading and audit logging.
 
+**Current v0.3 implementation status**
+
+The `tools` module currently contains an in-memory tool registry and a
+mock tool executor.
+
+The registry validates whether a tool and operation are registered.
+The mock executor simulates supported operations and returns structured
+JSON results. It does not connect to real databases, MCP servers, or APIs.
+
+The executor is a lower-level component, not an authorization boundary.
+Only the future trusted orchestration layer should call it after registry
+validation, policy evaluation, successful audit logging, and any required
+human approval.
+
+These components are not yet connected through a complete gateway flow.
+
 **Not implemented yet:**
 
 - Gateway orchestration and end-to-end request handling.
