@@ -4,11 +4,11 @@
 
 ## Overview
 
-AI agents are increasingly capable of interacting with external tools, APIs and enterprise systems.
+AI agents are increasingly capable of interacting with external tools, APIs, and enterprise systems.
 
 However, tool availability should not automatically imply permission to execute an operation.
 
-This project explores how an independent security layer can control AI agent access to enterprise tools through identity-aware authorization, least-privilege policies and auditable authorization decisions.
+This project explores how an independent security layer can control AI agent access to enterprise tools through identity-aware authorization, least-privilege policies, deterministic decisions, and auditable authorization records.
 
 ## Problem Statement
 
@@ -25,6 +25,7 @@ The project progressively explores:
 - Agent and user identity representation
 - Role-based access control
 - Task-scoped permissions
+- Configurable authorization policies
 - MCP request mediation
 - Authorization decisions and auditability
 - Controlled tool execution
@@ -36,79 +37,133 @@ The core principle:
 
 **The agent requests. The security layer decides. The system records.**
 
-### Current Architecture — v0.1
+### Current Implementation — v0.2
 
 ```mermaid
-flowchart LR
+flowchart TB
     A["Simulated Agent"] --> B["ToolRequest"]
-    I["AgentIdentity"] --> E["PolicyEngine"]
-    B --> E
-    P["Policy + Rules"] --> E
+    I["AgentIdentity"] --> B
 
-    E --> D{"Authorization Decision"}
+    F["policy.json"] --> L["PolicyLoader"]
+    L --> LP["LoadedPolicy"]
 
-    D -->|"Allow"| AL["ALLOW"]
-    D -->|"Deny"| DN["DENY"]
-    D -->|"Approval Required"| AP["REQUIRE APPROVAL"]
+    B --> E["PolicyEngine"]
+    LP --> E
+
+    E --> D["Authorization Decision"]
+
+    D --> R["AuditRecord"]
+    B --> R
+
+    R --> AL["AuditLogger"]
+    AL --> J["Local JSONL Audit File"]
+
+    D --> OUT["Allow / Deny / RequireApproval"]
 ```
 
-The current implementation provides:
+The diagram represents the current components and their relationships. They are not yet orchestrated through a complete gateway or connected to actual enterprise tools.
 
-- Core identity and authorization types
-- Policy and rule models
-- Deterministic policy evaluation
-- Default-deny behavior
-- Explicit deny-overrides precedence
-- Integration tests for authorization scenarios
+### Implemented capabilities
 
-The current version evaluates authorization requests and returns decisions. It does not yet execute tools, communicate with MCP servers, authenticate agents or persist audit records.
+**Core authorization (v0.1)**
+
+- Identity and authorization types.
+- Policy and rule models.
+- Deterministic policy evaluation.
+- Exact-match authorization.
+- Default-deny behavior.
+- Explicit deny-overrides precedence.
+- Integration tests covering core authorization scenarios.
+
+**Policy configuration (v0.2)**
+
+- External JSON policy configuration.
+- Schema version validation.
+- Policy metadata and revision.
+- Policy loading and validation.
+- Duplicate rule ID detection.
+- Rejection of malformed and unsupported configurations.
+
+**Audit logging (v0.2)**
+
+- Audit record creation from requests and authorization decisions.
+- Agent identity snapshots.
+- Reuse of the original request timestamp.
+- Local JSONL audit file writing.
+- Appending multiple records without overwriting previous entries.
+
+### Current limitations
+
+The current implementation evaluates authorization requests and records decisions, but it is not yet a complete security gateway.
+
+It does not yet provide:
+
+- Gateway orchestration.
+- Actual tool execution.
+- A tool registry and operation validation.
+- MCP server communication.
+- Authenticated agent or user identities.
+- Human approval workflow.
+- Centralized or tamper-resistant audit storage.
+- Live policy reload or atomic policy activation.
 
 ### Architecture Documentation
 
 Explore the architecture at different stages:
 
 - [Current Architecture — v0.1](docs/diagrams/v0.1-current.md)
-- [Next Milestone — v0.2](docs/diagrams/v0.2-next.md)
+- [v0.2 Architecture](docs/diagrams/v0.2-next.md)
 - [Target Architecture](docs/diagrams/target-architecture.md)
 - [Detailed Architecture](docs/architecture.md)
 
-## Planned Technology Stack
+## Technology Stack
+
+**Currently implemented**
 
 - Rust
+- Cargo
+- Serde
+- Serde JSON
+
+**Planned for future integration**
+
 - Tokio
 - Model Context Protocol (MCP)
 - Official Rust MCP SDK (`rmcp`)
-- Cargo and Rust testing tools
+- HTTP transport
 
 ## Development Status
 
-**Phase 1 — In progress**
+**Current milestone: v0.2 — Audit Logging and Policy Configuration**
 
-The initial authorization engine is implemented, including identity models, tool requests, authorization decisions, policy evaluation and integration tests.
+The v0.2 implementation is complete at the component level. Documentation alignment and milestone release housekeeping are the remaining steps.
 
-Current milestone: [Demo Scenario](docs/Demo.md).
+The next milestone focuses on a mock tool registry, controlled execution, and human approval.
 
-Planned versions: [Roadmap](docs/Roadmap.md).
+- [Demo Scenario](docs/Demo.md)
+- [Development Roadmap](docs/Roadmap.md)
 
 ## Documentation
 
-| Document                                   | Description                                                    |
-| ------------------------------------------ | -------------------------------------------------------------- |
-| [Architecture](docs/architecture.md)       | Components, request flow and design principles                 |
-| [Architecture Diagrams](docs/diagrams/)    | Current implementation, next milestone and target architecture |
-| [Data Model](docs/Data%20model.md)         | Core types and their meaning                                   |
-| [Threat Model](docs/Threat%20model.md)     | Trust boundaries and attack scenarios                          |
-| [Demo](docs/Demo.md)                       | First milestone and expected behavior                          |
-| [Roadmap](docs/Roadmap.md)                 | Planned versions and future directions                         |
-| [Decisions](docs/Decisions.md)             | Design decisions and their rationale                           |
-| [Research Notes](docs/Research%20notes.md) | Related projects and comparisons                               |
-| [Glossary](docs/Glossary.md)               | Project terminology                                            |
-| [Future Work](docs/future-work.md)         | Deferred features and research directions                      |
+| Document                                   | Description                                                     |
+| ------------------------------------------ | --------------------------------------------------------------- |
+| [Architecture](docs/architecture.md)       | Components, request flow, and design principles                 |
+| [Architecture Diagrams](docs/diagrams/)    | Current implementation, next milestone, and target architecture |
+| [Data Model](docs/Data%20model.md)         | Core types and their meaning                                    |
+| [Threat Model](docs/Threat%20model.md)     | Trust boundaries and attack scenarios                           |
+| [Demo](docs/Demo.md)                       | Demonstration scenarios and expected behavior                   |
+| [Roadmap](docs/Roadmap.md)                 | Milestones and future directions                                |
+| [Decisions](docs/Decisions.md)             | Design decisions and their rationale                            |
+| [Research Notes](docs/Research%20notes.md) | Related projects and comparisons                                |
+| [Glossary](docs/Glossary.md)               | Project terminology                                             |
+| [Future Work](docs/future-work.md)         | Deferred features and research directions                       |
 
 ## Project Scope
 
-This is an independent learning and engineering research project. It is an evolving prototype, not a production-ready enterprise security product.
+This is an independent learning and engineering research project. It is an evolving security prototype, not a production-ready enterprise security product.
+
+Its purpose is to explore how deterministic authorization, controlled tool access, and auditability can form a security boundary around AI agents.
 
 ## Long-Term Direction
 
-Investigate stronger identity models, delegated authorization, task-scoped permissions, secure execution and measurable security guarantees.
+Investigate stronger identity models, delegated authorization, task-scoped permissions, secure execution, policy governance, and measurable security guarantees.
