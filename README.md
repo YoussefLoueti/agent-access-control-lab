@@ -111,8 +111,8 @@ It does not yet provide:
 
 Explore the architecture at different stages:
 
-- [Current Architecture — v0.1](docs/diagrams/v0.1-current.md)
-- [v0.2 Architecture](docs/diagrams/v0.2-next.md)
+- [Current Architecture — v0.1](docs/diagrams/v0.2-current.md)
+- [v0.3 Architecture](docs/diagrams/v0.3-next.md)
 - [Target Architecture](docs/diagrams/target-architecture.md)
 - [Detailed Architecture](docs/architecture.md)
 
