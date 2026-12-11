@@ -121,6 +121,10 @@
 │  └─ <span class="dir">gateway/</span>               <span class="cmt"># le chef d'orchestre (PEP)</span>
 ├─ <span class="dir">tests/</span>                    <span class="cmt"># tests d'intégration</span>
 └─ <span class="dir">docs/</span>                     <span class="cmt"># documentation (dont ce fichier)</span>
+   ├─ architecture.html       <span class="cmt"># ce guide</span>
+   ├─ architecture-3d.html    <span class="cmt"># schéma 3D explicatif</span>
+   ├─ DESIGN.md               <span class="cmt"># le système de design de la console (couleurs, typo, composants)</span>
+   └─ Roadmap.md              <span class="cmt"># l'avancement par version</span>
 </div>
 
 <h2>4. Chaque fichier, son rôle</h2>
@@ -295,6 +299,8 @@ Choisis un agent (<span class="pill allow">Analyste</span>, <span class="pill ap
 <span class="pill deny">Jeton forgé</span>, <span class="pill deny">Sans jeton</span>), un scénario, puis <em>Envoyer</em> (ou <code>Ctrl + Entrée</code>).</p>
 <p class="muted">Jetons de démo (fichier <code>credentials.json</code>) : <code>tok-analyst</code> → rôle <code>analyst</code>,
 <code>tok-admin</code> → rôle <code>administrator</code>.</p>
+<p class="muted">L'apparence de la console (couleurs, typographie, composants, scène 3D) suit
+<code>docs/DESIGN.md</code> : toute nouvelle interface doit en reprendre les valeurs.</p>
 
 <h3>Appeler l'endpoint MCP / JSON-RPC directement</h3>
 <p>Lister les outils&nbsp;:</p>
