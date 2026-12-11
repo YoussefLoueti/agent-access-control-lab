@@ -5,10 +5,10 @@ use std::time::UNIX_EPOCH;
 
 use serde_json::json;
 
-use super::AuditRecord;
+use super::{AuditOutcome, AuditRecord, RegistryRejectionReason};
 use crate::authz::{DenialReason, Effect};
 
-/// Appends authorization audit records to a JSONL file.
+/// Appends audit records to a JSONL file.
 pub struct AuditLogger {
     path: PathBuf,
 }
@@ -24,6 +24,38 @@ impl AuditLogger {
             .timestamp()
             .duration_since(UNIX_EPOCH)
             .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
+
+        let outcome = match record.outcome() {
+            AuditOutcome::AuthorizationDecision(decision) => {
+                json!({
+                    "type": "authorization_decision",
+                    "effect": match decision.effect() {
+                        Effect::Allow => "allow",
+                        Effect::Deny => "deny",
+                        Effect::RequireApproval => "require_approval",
+                    },
+                    "reason": decision.reason(),
+                    "matched_rule_id": decision
+                        .matched_rule_id()
+                        .map(|id| id.as_str()),
+                    "denial_reason": decision
+                        .denial_reason()
+                        .map(|reason| match reason {
+                            DenialReason::NoMatchingRule => "no_matching_rule",
+                            DenialReason::ExplicitDeny => "explicit_deny",
+                        })
+                })
+            }
+            AuditOutcome::RegistryRejection(reason) => {
+                json!({
+                    "type": "registry_rejection",
+                    "reason": match reason {
+                        RegistryRejectionReason::UnknownTool => "unknown_tool",
+                        RegistryRejectionReason::UnknownOperation => "unknown_operation",
+                    }
+                })
+            }
+        };
 
         let entry = json!({
             "request_id": record.request_id().as_str(),
@@ -41,27 +73,7 @@ impl AuditLogger {
             },
             "tool": record.tool().as_str(),
             "operation": record.operation().as_str(),
-            "decision": {
-                "effect": match record.decision().effect() {
-                    Effect::Allow => "allow",
-                    Effect::Deny => "deny",
-                    Effect::RequireApproval => "require_approval",
-                },
-                "reason": record.decision().reason(),
-                "matched_rule_id": record
-                    .decision()
-                    .matched_rule_id()
-                    .map(|id| id.as_str()),
-                "denial_reason": record
-                    .decision()
-                    .denial_reason()
-                    .map(|reason| match reason {
-                        DenialReason::UnknownTool => "unknown_tool",
-                        DenialReason::UnknownOperation => "unknown_operation",
-                        DenialReason::NoMatchingRule => "no_matching_rule",
-                        DenialReason::ExplicitDeny => "explicit_deny",
-                    })
-            }
+            "outcome": outcome
         });
 
         if let Some(parent) = self.path.parent()

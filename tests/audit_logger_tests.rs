@@ -1,12 +1,11 @@
 use std::fs;
 use std::time::SystemTime;
 
-use agent_access_control_lab::audit::{AuditLogger, AuditRecord};
-use agent_access_control_lab::authz::DenialReason;
+use agent_access_control_lab::audit::{AuditLogger, AuditRecord, RegistryRejectionReason};
 use agent_access_control_lab::authz::{Decision, Effect, Operation, RequestId, Tool, ToolRequest};
 use agent_access_control_lab::identity::{AgentId, AgentIdentity, Role};
 
-fn create_test_record() -> AuditRecord {
+fn create_test_request() -> ToolRequest {
     let identity = AgentIdentity::new(
         AgentId::new("agent-01").unwrap(),
         vec![
@@ -16,24 +15,34 @@ fn create_test_record() -> AuditRecord {
     )
     .unwrap();
 
-    let request = ToolRequest::new(
+    ToolRequest::new(
         RequestId::new("req-001").unwrap(),
         SystemTime::now(),
         identity,
         Tool::new("database").unwrap(),
         Operation::new("read").unwrap(),
         serde_json::json!({}),
-    );
+    )
+}
+
+fn create_test_record() -> AuditRecord {
+    let request = create_test_request();
 
     let decision = Decision::new(
         Effect::Deny,
-        "Explicit Deny rule matched.".to_string(),
+        "No matching authorization rule was found.".to_string(),
         None,
-        Some(DenialReason::NoMatchingRule),
+        Some(agent_access_control_lab::authz::DenialReason::NoMatchingRule),
     )
     .unwrap();
 
     AuditRecord::from_decision(&request, &decision)
+}
+
+fn create_registry_rejection_record() -> AuditRecord {
+    let request = create_test_request();
+
+    AuditRecord::from_registry_rejection(&request, RegistryRejectionReason::UnknownTool)
 }
 
 fn temporary_file(name: &str) -> std::path::PathBuf {
@@ -44,8 +53,8 @@ fn temporary_file(name: &str) -> std::path::PathBuf {
 }
 
 #[test]
-fn writes_audit_record_to_jsonl_file() {
-    let path = temporary_file("single-record");
+fn writes_authorization_decision_to_jsonl_file() {
+    let path = temporary_file("authorization-decision");
     let logger = AuditLogger::new(&path);
     let record = create_test_record();
 
@@ -58,7 +67,29 @@ fn writes_audit_record_to_jsonl_file() {
     assert_eq!(parsed["identity"]["agent_id"], "agent-01");
     assert_eq!(parsed["tool"], "database");
     assert_eq!(parsed["operation"], "read");
-    assert_eq!(parsed["decision"]["effect"], "deny");
+    assert_eq!(parsed["outcome"]["type"], "authorization_decision");
+    assert_eq!(parsed["outcome"]["effect"], "deny");
+    assert_eq!(parsed["outcome"]["denial_reason"], "no_matching_rule");
+
+    fs::remove_file(path).unwrap();
+}
+
+#[test]
+fn writes_registry_rejection_to_jsonl_file() {
+    let path = temporary_file("registry-rejection");
+    let logger = AuditLogger::new(&path);
+    let record = create_registry_rejection_record();
+
+    logger.append(&record).unwrap();
+
+    let contents = fs::read_to_string(&path).unwrap();
+    let parsed: serde_json::Value = serde_json::from_str(contents.trim()).unwrap();
+
+    assert_eq!(parsed["request_id"], "req-001");
+    assert_eq!(parsed["outcome"]["type"], "registry_rejection");
+    assert_eq!(parsed["outcome"]["reason"], "unknown_tool");
+
+    assert!(parsed.get("decision").is_none());
 
     fs::remove_file(path).unwrap();
 }
@@ -69,7 +100,7 @@ fn appends_multiple_records_without_overwriting() {
     let logger = AuditLogger::new(&path);
 
     let first_record = create_test_record();
-    let second_record = create_test_record();
+    let second_record = create_registry_rejection_record();
 
     logger.append(&first_record).unwrap();
     logger.append(&second_record).unwrap();
@@ -79,11 +110,11 @@ fn appends_multiple_records_without_overwriting() {
 
     assert_eq!(lines.len(), 2);
 
-    for line in &lines {
-        let parsed: serde_json::Value = serde_json::from_str(line).unwrap();
+    let first: serde_json::Value = serde_json::from_str(lines[0]).unwrap();
+    let second: serde_json::Value = serde_json::from_str(lines[1]).unwrap();
 
-        assert_eq!(parsed["request_id"], "req-001");
-    }
+    assert_eq!(first["outcome"]["type"], "authorization_decision");
+    assert_eq!(second["outcome"]["type"], "registry_rejection");
 
     fs::remove_file(path).unwrap();
 }

@@ -3,6 +3,8 @@ use std::time::SystemTime;
 use crate::authz::{Decision, Operation, RequestId, Tool, ToolRequest};
 use crate::identity::AgentIdentity;
 
+use super::{AuditOutcome, RegistryRejectionReason};
+
 /// A snapshot of an authorization decision for auditing.
 #[derive(Debug, Clone, PartialEq)]
 pub struct AuditRecord {
@@ -11,7 +13,7 @@ pub struct AuditRecord {
     identity: AgentIdentity,
     tool: Tool,
     operation: Operation,
-    decision: Decision,
+    outcome: AuditOutcome,
 }
 
 impl AuditRecord {
@@ -23,7 +25,19 @@ impl AuditRecord {
             identity: request.identity().clone(),
             tool: request.tool().clone(),
             operation: request.operation().clone(),
-            decision: decision.clone(),
+            outcome: AuditOutcome::AuthorizationDecision(decision.clone()),
+        }
+    }
+
+    /// Creates an audit record from a request rejected by the tool registry.
+    pub fn from_registry_rejection(request: &ToolRequest, reason: RegistryRejectionReason) -> Self {
+        Self {
+            request_id: request.request_id().clone(),
+            timestamp: request.timestamp(),
+            identity: request.identity().clone(),
+            tool: request.tool().clone(),
+            operation: request.operation().clone(),
+            outcome: AuditOutcome::RegistryRejection(reason),
         }
     }
 
@@ -47,7 +61,7 @@ impl AuditRecord {
         &self.operation
     }
 
-    pub fn decision(&self) -> &Decision {
-        &self.decision
+    pub fn outcome(&self) -> &AuditOutcome {
+        &self.outcome
     }
 }

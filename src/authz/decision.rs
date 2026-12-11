@@ -29,8 +29,6 @@ impl RuleId {
 /// Explains why an authorization request was denied.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DenialReason {
-    UnknownTool,
-    UnknownOperation,
     NoMatchingRule,
     ExplicitDeny,
 }
