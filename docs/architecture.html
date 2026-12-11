@@ -308,6 +308,23 @@ Boutons de test rapide&nbsp;: <span class="pill allow">analyst · read</span>, <
   <code>curl</code> (encodage HTTP chunked). Ajouter <code>--raw</code> pour voir le JSON brut. Ce n'est pas un bug du serveur.
 </div>
 
+<h2>7. Ce qui rend la solution prête à utiliser</h2>
+<p>Ce qui en fait un prototype <em>utilisable</em> dès maintenant, pas une maquette :</p>
+<table>
+  <tr><th>Garantie</th><th>Pourquoi ça compte</th></tr>
+  <tr><td><strong>Fail-closed partout</strong></td><td>Politique absente/invalide → le serveur ne démarre pas. Audit en échec → l'exécution est abandonnée. Jamais « on laisse passer en cas de doute ».</td></tr>
+  <tr><td><strong>Default-deny + deny-overrides</strong></td><td>Tout ce qui n'est pas explicitement autorisé est refusé, et un refus l'emporte toujours. Pas de trou par oubli.</td></tr>
+  <tr><td><strong>Décision tracée avant exécution</strong></td><td>La trace d'audit reflète ce qui a été <em>décidé</em>, indépendamment de ce qui s'est <em>exécuté</em> — non-répudiable.</td></tr>
+  <tr><td><strong>Config validée strictement</strong></td><td>Schéma, IDs, doublons, champs inconnus : une politique mal écrite est rejetée au chargement, pas découverte en production.</td></tr>
+  <tr><td><strong>Exécuteur découplé (trait)</strong></td><td>Mock, fichier réel, ou un vrai connecteur demain : on branche sans toucher à la logique de sécurité.</td></tr>
+  <tr><td><strong>3 interfaces + tests verts</strong></td><td>Terminal, HTTP/dashboard, MCP/JSON-RPC, le tout couvert par une suite de tests d'intégration.</td></tr>
+</table>
+<div class="note">
+  <strong>Honnêteté sur les limites (→ v0.5) :</strong> l'identité des rôles est <em>déclarée</em> dans la requête (pas encore authentifiée),
+  l'approbation humaine est un prototype, l'audit est un fichier JSONL local (pas un stockage central inviolable),
+  et le déploiement est mono-nœud. Ces points sont le périmètre de la phase v0.5.
+</div>
+
 <footer>
   Agent Access Control Lab — branche <code>main2</code>. Prototype de recherche sécurité (OWASP ASI).
   État : v0.4 complète (gateway, audit d'exécution, exécuteur réel, transport HTTP, MCP/JSON-RPC, fail-closed).

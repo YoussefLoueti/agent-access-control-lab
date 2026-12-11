@@ -1,0 +1,343 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Agent Access Control — Architecture 3D</title>
+<style>
+  :root{
+    --bg:#0a0e14; --panel:rgba(22,27,34,.92); --line:#2a3240; --fg:#e6edf3; --muted:#9aa7b4;
+    --accent:#58a6ff; --allow:#3fb950; --deny:#f85149; --appr:#d29922; --v5:#a371f7;
+    --sans:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
+    --mono:ui-monospace,Consolas,"Liberation Mono",monospace;
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0;height:100%;background:var(--bg);color:var(--fg);font-family:var(--sans);overflow:hidden}
+  #app{position:fixed;inset:0}
+  canvas{display:block}
+
+  /* labels in 3D */
+  .lbl{font-family:var(--sans);font-size:12px;font-weight:600;color:var(--fg);
+    background:rgba(13,17,23,.78);border:1px solid var(--line);border-radius:7px;
+    padding:4px 9px;white-space:nowrap;pointer-events:none;transform:translate(-50%,-50%);
+    text-shadow:0 1px 2px #000}
+  .lbl .s{display:block;font-weight:400;font-size:10px;color:var(--muted);font-family:var(--mono)}
+  .lbl.v5{border-color:var(--v5);color:#d8c5ff}
+
+  /* overlay UI */
+  header{position:absolute;top:0;left:0;right:0;padding:16px 20px;z-index:5;
+    background:linear-gradient(180deg,rgba(10,14,20,.9),transparent);pointer-events:none}
+  header h1{margin:0;font-size:18px}
+  header p{margin:3px 0 0;font-size:13px;color:var(--muted)}
+
+  #legend{position:absolute;top:16px;right:20px;z-index:6;display:flex;gap:14px;flex-wrap:wrap;
+    background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:10px 14px;font-size:12px}
+  #legend span{display:inline-flex;align-items:center;gap:6px;color:var(--muted)}
+  #legend i{width:11px;height:11px;border-radius:3px;display:inline-block}
+
+  #controls{position:absolute;bottom:18px;left:50%;transform:translateX(-50%);z-index:6;
+    display:flex;gap:8px;background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:8px}
+  #controls button{font-family:var(--sans);font-size:13px;color:var(--fg);background:#1c2330;
+    border:1px solid var(--line);border-radius:8px;padding:8px 14px;cursor:pointer}
+  #controls button:hover{border-color:var(--accent)}
+  #controls button.on{border-color:var(--accent);color:var(--accent)}
+
+  #panel{position:absolute;left:20px;bottom:18px;z-index:6;max-width:340px;
+    background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:16px 18px}
+  #panel h2{margin:0 0 4px;font-size:15px}
+  #panel .tag{font-family:var(--mono);font-size:11px;color:var(--accent);margin:0 0 8px}
+  #panel p{margin:0;font-size:13px;color:var(--muted);line-height:1.55}
+  #panel.v5 .tag{color:var(--v5)}
+
+  #hint{position:absolute;top:70px;left:20px;z-index:5;font-size:12px;color:var(--muted);pointer-events:none}
+  #err{position:absolute;inset:0;display:none;place-items:center;z-index:9;padding:40px;text-align:center}
+  #err div{max-width:520px;background:var(--panel);border:1px solid var(--deny);border-radius:12px;padding:24px;font-size:14px}
+  a{color:var(--accent)}
+</style>
+</head>
+<body>
+<div id="app"></div>
+
+<header>
+  <h1>Agent Access Control — Architecture 3D</h1>
+  <p>L'agent demande · la couche de sécurité décide · le système enregistre. Glisser pour tourner, molette pour zoomer, cliquer un bloc.</p>
+</header>
+
+<div id="legend">
+  <span><i style="background:#58a6ff"></i>Flux actuel (v0.1–v0.4)</span>
+  <span><i style="background:#3fb950"></i>Autorisé</span>
+  <span><i style="background:#f85149"></i>Refusé</span>
+  <span><i style="background:#d29922"></i>Approbation</span>
+  <span><i style="background:#a371f7"></i>v0.5 — à faire</span>
+</div>
+
+<div id="hint">Astuce : clique sur « Montrer v0.5 » pour voir la partie manquante.</div>
+
+<div id="panel">
+  <div class="tag">cliquer un bloc</div>
+  <h2>Vue d'ensemble</h2>
+  <p>Une couche de médiation entre l'agent IA et les outils d'entreprise. Clique sur n'importe quel bloc pour voir son rôle.</p>
+</div>
+
+<div id="controls">
+  <button id="btnFlow" class="on">▶ Rejouer le flux</button>
+  <button id="btnV5">Montrer v0.5</button>
+  <button id="btnReset">Recentrer</button>
+</div>
+
+<div id="err"><div>
+  <strong>La scène 3D n'a pas pu charger Three.js.</strong><br><br>
+  Cette page charge Three.js depuis un CDN : il faut une connexion internet et un vrai navigateur
+  (l'aperçu intégré peut ne pas avoir de réseau). Ouvre le fichier dans Chrome/Edge/Firefox.
+</div></div>
+
+<script type="importmap">
+{ "imports": {
+  "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+  "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+}}
+</script>
+
+<script type="module">
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { CSS2DRenderer, CSS2DObject } from 'three/addons/renderers/CSS2DRenderer.js';
+
+const COL = { accent:0x58a6ff, allow:0x3fb950, deny:0xf85149, appr:0xd29922, v5:0xa371f7, node:0x1c2330 };
+
+const app = document.getElementById('app');
+const panel = document.getElementById('panel');
+
+const scene = new THREE.Scene();
+scene.fog = new THREE.Fog(0x0a0e14, 40, 95);
+
+const camera = new THREE.PerspectiveCamera(55, innerWidth/innerHeight, 0.1, 1000);
+const HOME = new THREE.Vector3(2, 10, 34);
+camera.position.copy(HOME);
+
+const renderer = new THREE.WebGLRenderer({ antialias:true, alpha:true });
+renderer.setSize(innerWidth, innerHeight);
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+app.appendChild(renderer.domElement);
+
+const labelRenderer = new CSS2DRenderer();
+labelRenderer.setSize(innerWidth, innerHeight);
+labelRenderer.domElement.style.position = 'absolute';
+labelRenderer.domElement.style.top = '0';
+labelRenderer.domElement.style.pointerEvents = 'none';
+app.appendChild(labelRenderer.domElement);
+
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.enableDamping = true;
+controls.target.set(2, 0, 0);
+
+scene.add(new THREE.AmbientLight(0xffffff, 0.75));
+const key = new THREE.DirectionalLight(0xffffff, 1.1); key.position.set(10, 20, 15); scene.add(key);
+const rim = new THREE.DirectionalLight(0x58a6ff, 0.5); rim.position.set(-15, 5, -10); scene.add(rim);
+
+// subtle grid floor
+const grid = new THREE.GridHelper(80, 40, 0x223044, 0x15202c);
+grid.position.y = -6; scene.add(grid);
+
+const clickable = [];
+
+function label(text, sub, parent, cls){
+  const el = document.createElement('div');
+  el.className = 'lbl' + (cls ? ' '+cls : '');
+  el.innerHTML = text + (sub ? `<span class="s">${sub}</span>` : '');
+  const obj = new CSS2DObject(el);
+  obj.position.set(0, 1.9, 0);
+  parent.add(obj);
+}
+
+function node(opts){
+  const { x, y=0, z=0, w=3.4, h=2.4, d=1.4, color=COL.node, edge=COL.accent, title, tag, desc, wire=false, cls } = opts;
+  const g = new THREE.Group(); g.position.set(x, y, z);
+  const geo = new THREE.BoxGeometry(w, h, d);
+  const mat = wire
+    ? new THREE.MeshBasicMaterial({ color:edge, wireframe:true, transparent:true, opacity:0.55 })
+    : new THREE.MeshStandardMaterial({ color, roughness:0.55, metalness:0.1, transparent:true, opacity:0.96 });
+  const mesh = new THREE.Mesh(geo, mat);
+  mesh.userData = { title, tag, desc, cls, base:(wire?edge:color), edge };
+  g.add(mesh);
+  // glowing edge
+  const edges = new THREE.LineSegments(new THREE.EdgesGeometry(geo),
+    new THREE.LineBasicMaterial({ color:edge, transparent:true, opacity:wire?0.9:0.7 }));
+  g.add(edges);
+  label(title, tag, g, cls);
+  scene.add(g);
+  clickable.push(mesh);
+  return g;
+}
+
+function link(a, b, color=0x3b4a5c, dashed=false){
+  const pa = a.position, pb = b.position;
+  const mat = dashed
+    ? new THREE.LineDashedMaterial({ color, dashSize:0.5, gapSize:0.35, transparent:true, opacity:0.6 })
+    : new THREE.LineBasicMaterial({ color, transparent:true, opacity:0.5 });
+  const geo = new THREE.BufferGeometry().setFromPoints([pa.clone(), pb.clone()]);
+  const line = new THREE.Line(geo, mat);
+  if (dashed) line.computeLineDistances();
+  scene.add(line);
+  return line;
+}
+
+// --- Actors ---
+const agent = node({ x:-15, y:0, w:3.6, h:3, d:2, color:0x14212e, edge:COL.accent,
+  title:'Agent IA', tag:'client',
+  desc:"L'agent (ou un outil piloté par IA) qui veut appeler une opération. Il ne reçoit jamais d'accès direct : tout passe par la gateway." });
+
+const tools = node({ x:15, y:0, w:3.6, h:3, d:2, color:0x14212e, edge:COL.allow,
+  title:'Outils / Données', tag:'database.json',
+  desc:"Les outils d'entreprise réels (ici un magasin de données JSON : alerts, users, incidents). Atteints uniquement si la demande est autorisée." });
+
+// --- Gateway pipeline (6 stages) ---
+const stages = [
+  { t:'1 · Request',   tag:'ToolRequest',   e:COL.accent, d:"La demande entrante : identité (agent + rôles), outil, opération, arguments." },
+  { t:'2 · Registry',  tag:'ToolRegistry',  e:COL.accent, d:"Valide que l'outil et l'opération existent. Inconnu → refus, jamais exécuté (D-006)." },
+  { t:'3 · Policy',    tag:'PolicyEngine',  e:COL.appr,   d:"Décision déterministe : default-deny, deny-overrides. Rend Allow / Deny / RequireApproval." },
+  { t:'4 · Audit',     tag:'AuditLogger',   e:COL.accent, d:"Écrit la décision AVANT toute exécution. Si l'écriture échoue → on n'exécute pas (fail-closed)." },
+  { t:'5 · Approval',  tag:'human gate',    e:COL.appr,   d:"Seulement si RequireApproval : un humain approuve ou rejette. Rejet = bloqué." },
+  { t:'6 · Execution', tag:'ToolExecutor',  e:COL.allow,  d:"Seulement si autorisé. Exécute sur les vraies données, puis audite le résultat (succès/échec)." },
+];
+const stageX = i => -9 + i*3.8;
+const stageNodes = stages.map((s,i)=> node({
+  x:stageX(i), y:0, w:3.2, h:2.6, d:1.3, color:0x19222f, edge:s.e,
+  title:s.t, tag:s.tag, desc:s.d
+}));
+
+// gateway container label (floating)
+label('GATEWAY — couche de sécurité (PEP)', 'src/gateway/handle_request()', (()=>{ const g=new THREE.Group(); g.position.set(2,4.6,0); scene.add(g); return g; })());
+
+// supporting nodes below
+const policyCfg = node({ x:stageX(2), y:-5, w:3, h:1.8, d:1.2, color:0x1a1530, edge:COL.appr,
+  title:'policy.json', tag:'PolicyLoader',
+  desc:"La politique, chargée ET validée au démarrage (schéma, IDs, doublons). Invalide → le serveur refuse de démarrer." });
+const journal = node({ x:stageX(3), y:-5, w:3, h:1.8, d:1.2, color:0x14212e, edge:COL.accent,
+  title:'Journal JSONL', tag:'audit/demo.jsonl',
+  desc:"La trace append-only : une ligne par décision et par exécution. Décision et résultat sont séparés exprès." });
+
+// --- connectors (current flow) ---
+link(agent, stageNodes[0], 0x3b4a5c);
+for (let i=0;i<stageNodes.length-1;i++) link(stageNodes[i], stageNodes[i+1], 0x3b4a5c);
+link(stageNodes[5], tools, 0x3fb950);
+link(stageNodes[2], policyCfg, 0xd29922, true);
+link(stageNodes[3], journal, 0x58a6ff, true);
+
+// --- v0.5 layer (missing) ---
+const v5group = [];
+const v5items = [
+  { t:'Identité authentifiée', d:"Aujourd'hui les rôles sont DÉCLARÉS dans la requête. v0.5 : vérifier l'identité (jeton/mTLS) avant de la croire." },
+  { t:'Délégation user→agent', d:"Un agent agit au nom d'un humain précis, avec une chaîne de délégation vérifiable." },
+  { t:'Permissions expirables', d:"Des accès limités à une tâche et dans le temps, au lieu de rôles permanents." },
+  { t:'Révocation', d:"Couper un accès délégué immédiatement, et propager la révocation." },
+  { t:'Credential broker', d:"L'agent n'obtient jamais les secrets en clair : un courtier injecte les identifiants au moment de l'appel." },
+];
+v5items.forEach((it,i)=>{
+  const g = node({ x:-8 + i*4, y:7.5, z:-2, w:3.4, h:2.2, d:1.2, edge:COL.v5, wire:true,
+    title:it.t, tag:'v0.5 — à faire', desc:it.d, cls:'v5' });
+  g.visible = false;
+  v5group.push(g);
+});
+// dedicated v5 title via CSS2D stored to toggle
+const v5titleGroup = new THREE.Group(); v5titleGroup.position.set(2,10.6,-2); scene.add(v5titleGroup);
+const v5titleEl = document.createElement('div');
+v5titleEl.className='lbl v5'; v5titleEl.innerHTML='v0.5 — IDENTITÉ · DÉLÉGATION · SECRETS<span class="s">la couche manquante</span>';
+const v5titleObj = new CSS2DObject(v5titleEl); v5titleGroup.add(v5titleObj); v5titleGroup.visible=false;
+
+// link v5 down to the agent↔gateway boundary (where identity enters)
+const v5links = v5group.map(g => link(g, stageNodes[0], 0xa371f7, true));
+v5links.forEach(l=>l.visible=false);
+
+// --- animated request packet ---
+const packet = new THREE.Mesh(new THREE.SphereGeometry(0.42, 24, 24),
+  new THREE.MeshStandardMaterial({ color:COL.accent, emissive:COL.accent, emissiveIntensity:0.9 }));
+scene.add(packet);
+const path = [agent.position, ...stageNodes.map(s=>s.position), tools.position].map(p=>p.clone());
+let flowT = 0, flowing = true;
+function colorAt(seg){ // recolor packet by stage
+  if (seg>=6) return COL.allow;
+  if (seg===3) return COL.appr;
+  return COL.accent;
+}
+
+// --- interaction ---
+const ray = new THREE.Raycaster(), mouse = new THREE.Vector2();
+let selected = null;
+function select(mesh){
+  if (selected) { selected.scale.set(1,1,1); }
+  selected = mesh;
+  mesh.scale.set(1.12,1.12,1.12);
+  const u = mesh.userData;
+  panel.className = u.cls==='v5' ? 'v5' : '';
+  panel.innerHTML = `<div class="tag">${u.tag||''}</div><h2>${u.title}</h2><p>${u.desc||''}</p>`;
+}
+renderer.domElement.addEventListener('pointerdown', e=>{
+  mouse.x = (e.clientX/innerWidth)*2-1;
+  mouse.y = -(e.clientY/innerHeight)*2+1;
+  ray.setFromCamera(mouse, camera);
+  const hit = ray.intersectObjects(clickable.filter(m=>m.parent.visible))[0];
+  if (hit) select(hit.object);
+});
+
+// --- buttons ---
+const btnFlow = document.getElementById('btnFlow');
+const btnV5 = document.getElementById('btnV5');
+const btnReset = document.getElementById('btnReset');
+btnFlow.onclick = ()=>{ flowT = 0; flowing = true; btnFlow.classList.add('on'); };
+let v5on = false;
+btnV5.onclick = ()=>{
+  v5on = !v5on;
+  v5group.forEach(g=>g.visible=v5on);
+  v5links.forEach(l=>l.visible=v5on);
+  v5titleGroup.visible = v5on;
+  btnV5.classList.toggle('on', v5on);
+  btnV5.textContent = v5on ? 'Masquer v0.5' : 'Montrer v0.5';
+  document.getElementById('hint').style.display = v5on ? 'none' : '';
+};
+btnReset.onclick = ()=>{ camera.position.copy(HOME); controls.target.set(2,0,0); };
+
+// --- loop ---
+const clock = new THREE.Clock();
+function animate(){
+  requestAnimationFrame(animate);
+  const dt = clock.getDelta();
+
+  if (flowing){
+    flowT += dt*0.9;
+    const total = path.length-1;
+    if (flowT >= total){ flowing=false; btnFlow.classList.remove('on'); packet.visible=false; }
+    else {
+      packet.visible=true;
+      const seg = Math.floor(flowT), f = flowT-seg;
+      packet.position.lerpVectors(path[seg], path[seg+1], f);
+      packet.position.y += Math.sin(f*Math.PI)*0.6;
+      packet.material.color.setHex(colorAt(seg));
+      packet.material.emissive.setHex(colorAt(seg));
+    }
+  }
+  // gentle idle bob on v5 nodes
+  const t = clock.elapsedTime;
+  v5group.forEach((g,i)=>{ if(g.visible) g.position.y = 7.5 + Math.sin(t*1.3 + i)*0.18; });
+
+  controls.update();
+  renderer.render(scene, camera);
+  labelRenderer.render(scene, camera);
+}
+animate();
+
+addEventListener('resize', ()=>{
+  camera.aspect = innerWidth/innerHeight; camera.updateProjectionMatrix();
+  renderer.setSize(innerWidth, innerHeight);
+  labelRenderer.setSize(innerWidth, innerHeight);
+});
+
+// if three failed to import, the catch below shows the error panel
+window.addEventListener('error', e=>{ if(String(e.message||'').match(/import|module|three/i)) document.getElementById('err').style.display='grid'; });
+</script>
+<script>
+// Fallback: if the module never ran (CDN blocked), reveal the error panel after a beat.
+setTimeout(()=>{ if(!document.querySelector('#app canvas')) document.getElementById('err').style.display='grid'; }, 3500);
+</script>
+</body>
+</html>
