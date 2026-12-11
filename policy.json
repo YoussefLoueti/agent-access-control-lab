@@ -1,0 +1,33 @@
+{
+  "schema_version": "1.0",
+  "metadata": {
+    "policy_id": "enterprise-agent-access",
+    "name": "Enterprise Agent Access Policy",
+    "description": "Controls AI agent access to enterprise tools",
+    "revision": 1
+  },
+  "default_effect": "deny",
+  "rules": [
+    {
+      "id": "rule-001",
+      "role": "analyst",
+      "tool": "database",
+      "operation": "read",
+      "effect": "allow"
+    },
+    {
+      "id": "rule-002",
+      "role": "analyst",
+      "tool": "database",
+      "operation": "delete",
+      "effect": "deny"
+    },
+    {
+      "id": "rule-003",
+      "role": "administrator",
+      "tool": "database",
+      "operation": "delete",
+      "effect": "require_approval"
+    }
+  ]
+}

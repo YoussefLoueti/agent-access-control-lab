@@ -1,0 +1,351 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Agent Access Control — Dashboard</title>
+    <style>
+      :root {
+        --bg: #0d1117;
+        --panel: #161b22;
+        --border: #30363d;
+        --text: #e6edf3;
+        --muted: #8b949e;
+        --allow: #2ea043;
+        --deny: #f85149;
+        --approval: #d29922;
+        --accent: #388bfd;
+      }
+      * { box-sizing: border-box; }
+      body {
+        margin: 0;
+        font-family: ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+        background: var(--bg);
+        color: var(--text);
+        line-height: 1.5;
+      }
+      header {
+        padding: 20px 24px;
+        border-bottom: 1px solid var(--border);
+      }
+      header h1 { margin: 0; font-size: 18px; }
+      header p { margin: 4px 0 0; color: var(--muted); font-size: 13px; }
+      main {
+        display: grid;
+        grid-template-columns: 360px 1fr;
+        gap: 20px;
+        padding: 20px 24px;
+        align-items: start;
+      }
+      @media (max-width: 880px) { main { grid-template-columns: 1fr; } }
+      .panel {
+        background: var(--panel);
+        border: 1px solid var(--border);
+        border-radius: 10px;
+        padding: 16px;
+      }
+      .panel h2 { margin: 0 0 12px; font-size: 14px; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; }
+      label { display: block; font-size: 12px; color: var(--muted); margin: 10px 0 4px; }
+      input[type="text"], textarea {
+        width: 100%;
+        background: #0d1117;
+        border: 1px solid var(--border);
+        border-radius: 6px;
+        color: var(--text);
+        padding: 8px 10px;
+        font-size: 13px;
+        font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      }
+      textarea { resize: vertical; min-height: 56px; }
+      .row { display: flex; align-items: center; gap: 8px; margin-top: 12px; }
+      .row input[type="checkbox"] { width: 16px; height: 16px; }
+      .presets { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 12px; }
+      .presets button, .send {
+        cursor: pointer;
+        border: 1px solid var(--border);
+        background: #21262d;
+        color: var(--text);
+        border-radius: 6px;
+        padding: 6px 10px;
+        font-size: 12px;
+      }
+      .presets button:hover { border-color: var(--accent); }
+      .send {
+        width: 100%;
+        margin-top: 16px;
+        padding: 10px;
+        font-size: 14px;
+        background: var(--accent);
+        border-color: var(--accent);
+        color: #fff;
+        font-weight: 600;
+      }
+      .send:hover { filter: brightness(1.08); }
+      .decision { display: none; }
+      .badge {
+        display: inline-block;
+        padding: 3px 10px;
+        border-radius: 999px;
+        font-size: 12px;
+        font-weight: 700;
+        text-transform: uppercase;
+        letter-spacing: .03em;
+      }
+      .badge.allow { background: rgba(46,160,67,.18); color: var(--allow); }
+      .badge.deny { background: rgba(248,81,73,.18); color: var(--deny); }
+      .badge.require_approval { background: rgba(210,153,34,.18); color: var(--approval); }
+      .badge.error { background: rgba(139,148,158,.18); color: var(--muted); }
+      .kv { margin-top: 10px; font-size: 13px; }
+      .kv span { color: var(--muted); }
+      pre {
+        background: #0d1117;
+        border: 1px solid var(--border);
+        border-radius: 6px;
+        padding: 10px;
+        overflow: auto;
+        font-size: 12px;
+        margin: 10px 0 0;
+      }
+      table { width: 100%; border-collapse: collapse; font-size: 12px; }
+      th, td { text-align: left; padding: 7px 8px; border-bottom: 1px solid var(--border); }
+      th { color: var(--muted); font-weight: 600; }
+      td.effect-allow { color: var(--allow); }
+      td.effect-deny { color: var(--deny); }
+      td.effect-require_approval { color: var(--approval); }
+      .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+      .empty { color: var(--muted); font-size: 13px; padding: 8px 0; }
+      .pipeline { display: flex; flex-wrap: wrap; gap: 8px; }
+      .stage {
+        flex: 1 1 120px;
+        min-width: 120px;
+        border: 1px solid var(--border);
+        border-radius: 8px;
+        padding: 10px;
+        background: #0d1117;
+      }
+      .stage .name { font-size: 11px; color: var(--muted); text-transform: uppercase; letter-spacing: .03em; }
+      .stage .state { font-size: 14px; font-weight: 700; margin-top: 4px; }
+      .stage.pass { border-color: var(--allow); }
+      .stage.pass .state { color: var(--allow); }
+      .stage.stop { border-color: var(--deny); }
+      .stage.stop .state { color: var(--deny); }
+      .stage.pending { border-color: var(--approval); }
+      .stage.pending .state { color: var(--approval); }
+      .stage.skip { opacity: .45; }
+      .stage.skip .state { color: var(--muted); }
+    </style>
+  </head>
+  <body>
+    <header>
+      <h1>Agent Access Control — Dashboard</h1>
+      <p>The agent requests. The security layer decides. The system records.</p>
+    </header>
+
+    <main>
+      <section class="panel">
+        <h2>Tool request</h2>
+
+        <div class="presets">
+          <button data-preset="read">analyst · read</button>
+          <button data-preset="delete">analyst · delete</button>
+          <button data-preset="admin">admin · delete</button>
+          <button data-preset="unknown">unknown tool</button>
+        </div>
+
+        <label>Agent ID</label>
+        <input id="agent_id" type="text" value="demo-agent" />
+
+        <label>Roles (comma-separated)</label>
+        <input id="roles" type="text" value="analyst" />
+
+        <label>Tool</label>
+        <input id="tool" type="text" value="database" />
+
+        <label>Operation</label>
+        <input id="operation" type="text" value="read" />
+
+        <label>Arguments (JSON)</label>
+        <textarea id="arguments">{ "table": "alerts" }</textarea>
+
+        <div class="row">
+          <input id="approve" type="checkbox" />
+          <label for="approve" style="margin:0">Approve if approval is required</label>
+        </div>
+
+        <button class="send" id="send">Send request</button>
+      </section>
+
+      <section>
+        <div class="panel" id="pipeline-panel" style="display:none">
+          <h2>Pipeline</h2>
+          <div class="pipeline" id="pipeline"></div>
+        </div>
+
+        <div class="panel decision" id="decision" style="margin-top:20px">
+          <h2>Decision</h2>
+          <span class="badge" id="badge"></span>
+          <div class="kv"><span>reason:</span> <span id="reason" class="mono"></span></div>
+          <div class="kv"><span>matched rule:</span> <span id="rule" class="mono"></span></div>
+          <div class="kv"><span>executed:</span> <span id="executed" class="mono"></span></div>
+          <pre id="output" style="display:none"></pre>
+        </div>
+
+        <div class="panel" style="margin-top:20px">
+          <h2>Audit trail</h2>
+          <table>
+            <thead>
+              <tr><th>request</th><th>type</th><th>tool</th><th>operation</th><th>effect / status</th></tr>
+            </thead>
+            <tbody id="audit"></tbody>
+          </table>
+          <div class="empty" id="audit-empty">No records yet.</div>
+        </div>
+      </section>
+    </main>
+
+    <script>
+      const presets = {
+        read:    { roles: "analyst", tool: "database", operation: "read", args: '{ "table": "alerts" }' },
+        delete:  { roles: "analyst", tool: "database", operation: "delete", args: '{ "table": "alerts" }' },
+        admin:   { roles: "administrator", tool: "database", operation: "delete", args: '{ "table": "alerts" }' },
+        unknown: { roles: "analyst", tool: "payments", operation: "transfer", args: "{}" },
+      };
+
+      const $ = (id) => document.getElementById(id);
+
+      for (const btn of document.querySelectorAll(".presets button")) {
+        btn.addEventListener("click", () => {
+          const p = presets[btn.dataset.preset];
+          $("roles").value = p.roles;
+          $("tool").value = p.tool;
+          $("operation").value = p.operation;
+          $("arguments").value = p.args;
+        });
+      }
+
+      $("send").addEventListener("click", sendRequest);
+
+      async function sendRequest() {
+        let args;
+        try {
+          args = JSON.parse($("arguments").value || "{}");
+        } catch (e) {
+          alert("Arguments must be valid JSON");
+          return;
+        }
+
+        const body = {
+          agent_id: $("agent_id").value,
+          roles: $("roles").value.split(",").map((r) => r.trim()).filter(Boolean),
+          tool: $("tool").value,
+          operation: $("operation").value,
+          arguments: args,
+          approve: $("approve").checked,
+        };
+
+        const res = await fetch("/authorize", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(body),
+        });
+        const data = await res.json();
+        showDecision(data);
+        loadAudit();
+      }
+
+      function showDecision(d) {
+        renderPipeline(d);
+        $("decision").style.display = "block";
+        const badge = $("badge");
+        badge.textContent = d.effect + (d.denial_reason ? " · " + d.denial_reason : "");
+        badge.className = "badge " + d.effect;
+        $("reason").textContent = d.error || d.reason;
+        $("rule").textContent = d.matched_rule_id || "—";
+        $("executed").textContent = d.executed ? "yes" : "no";
+        const out = $("output");
+        if (d.output) {
+          out.style.display = "block";
+          out.textContent = JSON.stringify(d.output, null, 2);
+        } else {
+          out.style.display = "none";
+        }
+      }
+
+      function renderPipeline(d) {
+        $("pipeline-panel").style.display = "block";
+        const el = $("pipeline");
+        el.innerHTML = "";
+        computeStages(d).forEach((s, i) => {
+          const node = document.createElement("div");
+          node.className = "stage " + s.cls;
+          node.innerHTML =
+            '<div class="name">' + (i + 1) + ". " + s.name + "</div>" +
+            '<div class="state">' + s.state + "</div>";
+          el.appendChild(node);
+        });
+      }
+
+      function computeStages(d) {
+        const S = (name, cls, state) => ({ name, cls, state });
+        const request = S("Request", "pass", "received");
+        const audit = S("Audit", "pass", "recorded");
+        const skip = (name) => S(name, "skip", "—");
+
+        if (d.effect === "error") {
+          return [S("Request", "stop", "invalid"), skip("Registry"), skip("Policy"), skip("Audit"), skip("Approval"), skip("Execution")];
+        }
+
+        if (d.denial_reason === "unknown_tool" || d.denial_reason === "unknown_operation") {
+          return [request, S("Registry", "stop", d.denial_reason), skip("Policy"), audit, skip("Approval"), skip("Execution")];
+        }
+
+        const registry = S("Registry", "pass", "known");
+
+        if (d.effect === "deny") {
+          return [request, registry, S("Policy", "stop", "deny"), audit, skip("Approval"), skip("Execution")];
+        }
+
+        if (d.effect === "require_approval") {
+          const approval = d.executed ? S("Approval", "pass", "approved") : S("Approval", "stop", "rejected");
+          const exec = d.executed ? S("Execution", "pass", "success") : skip("Execution");
+          return [request, registry, S("Policy", "pending", "approval"), audit, approval, exec];
+        }
+
+        // allow
+        const exec = d.executed ? S("Execution", "pass", "success") : S("Execution", "stop", "failed");
+        return [request, registry, S("Policy", "pass", "allow"), audit, skip("Approval"), exec];
+      }
+
+      async function loadAudit() {
+        const res = await fetch("/audit");
+        const records = await res.json();
+        const tbody = $("audit");
+        tbody.innerHTML = "";
+        $("audit-empty").style.display = records.length ? "none" : "block";
+
+        for (const r of records.slice().reverse()) {
+          const tr = document.createElement("tr");
+          const type = r.record_type || "authorization";
+          const last =
+            type === "execution"
+              ? (r.execution && r.execution.status) || ""
+              : (r.decision && r.decision.effect) || "";
+          const cls = type === "execution" ? "" : "effect-" + last;
+          tr.innerHTML =
+            '<td class="mono">' + esc(r.request_id) + "</td>" +
+            "<td>" + esc(type) + "</td>" +
+            "<td>" + esc(r.tool) + "</td>" +
+            "<td>" + esc(r.operation) + "</td>" +
+            '<td class="' + cls + '">' + esc(last) + "</td>";
+          tbody.appendChild(tr);
+        }
+      }
+
+      function esc(v) {
+        return String(v == null ? "" : v).replace(/[&<>]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" })[c]);
+      }
+
+      loadAudit();
+    </script>
+  </body>
+</html>

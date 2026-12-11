@@ -1,0 +1,319 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Agent Access Control — Architecture & guide du code</title>
+<style>
+  :root{
+    --bg:#0d1117; --panel:#161b22; --panel2:#1c2330; --line:#2a3240;
+    --fg:#e6edf3; --muted:#9aa7b4; --accent:#58a6ff;
+    --allow:#3fb950; --deny:#f85149; --approval:#d29922; --skip:#6e7781;
+    --mono:ui-monospace,"SFMono-Regular",Consolas,"Liberation Mono",monospace;
+    --sans:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--fg);font-family:var(--sans);line-height:1.6;font-size:16px}
+  .wrap{max-width:960px;margin:0 auto;padding:40px 24px 80px}
+  header h1{font-size:30px;margin:0 0 6px}
+  header p.sub{color:var(--muted);margin:0 0 4px;font-size:17px}
+  header p.tag{color:var(--muted);font-style:italic;margin:16px 0 0;border-left:3px solid var(--accent);padding-left:12px}
+  h2{font-size:22px;margin:48px 0 14px;padding-bottom:8px;border-bottom:1px solid var(--line)}
+  h3{font-size:17px;margin:26px 0 8px;color:var(--accent)}
+  code{font-family:var(--mono);background:var(--panel2);padding:2px 6px;border-radius:5px;font-size:.9em}
+  pre{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:16px;overflow:auto;font-family:var(--mono);font-size:13.5px;line-height:1.5}
+  pre code{background:none;padding:0}
+  a{color:var(--accent)}
+  .muted{color:var(--muted)}
+  .pill{display:inline-block;font-family:var(--mono);font-size:12px;padding:2px 8px;border-radius:999px;border:1px solid var(--line);background:var(--panel2)}
+  .pill.allow{color:var(--allow);border-color:var(--allow)}
+  .pill.deny{color:var(--deny);border-color:var(--deny)}
+  .pill.appr{color:var(--approval);border-color:var(--approval)}
+
+  /* pipeline */
+  .pipe{display:flex;flex-wrap:wrap;gap:8px;align-items:stretch;margin:18px 0}
+  .stage{flex:1 1 130px;min-width:130px;background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:12px}
+  .stage .n{font-family:var(--mono);font-size:12px;color:var(--muted)}
+  .stage .t{font-weight:600;margin:3px 0}
+  .stage .d{font-size:13px;color:var(--muted)}
+
+  /* file tree */
+  .tree{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:18px;font-family:var(--mono);font-size:13.5px;white-space:pre;overflow:auto}
+  .tree .dir{color:var(--accent)}
+  .tree .cmt{color:var(--muted)}
+
+  table{width:100%;border-collapse:collapse;margin:10px 0 4px;font-size:14.5px}
+  th,td{text-align:left;padding:9px 10px;border-bottom:1px solid var(--line);vertical-align:top}
+  th{color:var(--muted);font-weight:600;font-size:13px;text-transform:uppercase;letter-spacing:.03em}
+  td code{font-size:13px}
+  .mod{margin:22px 0;background:var(--panel);border:1px solid var(--line);border-radius:12px;overflow:hidden}
+  .mod > .head{padding:14px 18px;background:var(--panel2);border-bottom:1px solid var(--line)}
+  .mod > .head .path{font-family:var(--mono);font-size:14px;color:var(--accent)}
+  .mod > .head .role{font-size:14px;color:var(--muted);margin-top:2px}
+  .mod table{margin:0}
+  .mod th,.mod td{padding:10px 18px}
+  .note{background:var(--panel2);border-left:3px solid var(--approval);padding:10px 14px;border-radius:0 8px 8px 0;margin:14px 0;font-size:14.5px}
+  footer{margin-top:60px;color:var(--muted);font-size:13px;border-top:1px solid var(--line);padding-top:16px}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<header>
+  <h1>Agent Access Control — Architecture & guide du code</h1>
+  <p class="sub">Une couche de médiation de sécurité entre un agent IA et les outils d'entreprise.</p>
+  <p class="tag">L'agent demande. La couche de sécurité décide. Le système enregistre.</p>
+</header>
+
+<h2>1. À quoi sert le projet</h2>
+<p>
+  Ce n'est <strong>pas</strong> un agent et il ne fait pas le travail d'un agent. C'est une
+  <strong>couche intermédiaire</strong> (un proxy d'autorisation) placée entre un agent IA et les
+  outils sensibles qu'il voudrait appeler (base de données, API, fichiers…).
+</p>
+<p>
+  Le modèle suit le patron <strong>PEP / PDP</strong> de la sécurité : le <strong>PEP</strong>
+  (Policy Enforcement Point, ici la <em>gateway</em>) intercepte chaque demande ; le <strong>PDP</strong>
+  (Policy Decision Point, ici le <em>policy engine</em>) décide. Trois principes gouvernent tout&nbsp;:
+</p>
+<table>
+  <tr><td><strong>Default-deny</strong></td><td>aucune règle ne correspond → la demande est refusée.</td></tr>
+  <tr><td><strong>Deny-overrides</strong></td><td>priorité <code>Deny</code> &gt; <code>RequireApproval</code> &gt; <code>Allow</code> : un refus l'emporte toujours.</td></tr>
+  <tr><td><strong>Fail-closed</strong></td><td>si la politique ne charge pas ou si l'audit échoue, on bloque — jamais « on laisse passer en cas de doute ».</td></tr>
+</table>
+
+<h2>2. Le cycle de vie d'une demande</h2>
+<p>Chaque appel d'outil traverse la <em>gateway</em> (<code>src/gateway/mod.rs</code>, fonction <code>handle_request</code>) dans cet ordre&nbsp;:</p>
+<div class="pipe">
+  <div class="stage"><div class="n">1 · Request</div><div class="t">Demande</div><div class="d">Identité (agent + rôles) + outil + opération + arguments.</div></div>
+  <div class="stage"><div class="n">2 · Registry</div><div class="t">Validation</div><div class="d">Outil/opération inconnus → <span class="pill deny">Deny</span>, jamais exécuté.</div></div>
+  <div class="stage"><div class="n">3 · Policy</div><div class="t">Décision</div><div class="d">Évaluation déterministe → <span class="pill allow">Allow</span> / <span class="pill deny">Deny</span> / <span class="pill appr">Approval</span>.</div></div>
+  <div class="stage"><div class="n">4 · Audit</div><div class="t">Journal</div><div class="d">La décision est écrite <em>avant</em> toute exécution (fail-closed).</div></div>
+  <div class="stage"><div class="n">5 · Approval</div><div class="t">Humain</div><div class="d">Seulement si <span class="pill appr">RequireApproval</span> : approuvé ou rejeté.</div></div>
+  <div class="stage"><div class="n">6 · Execution</div><div class="t">Exécution</div><div class="d">Seulement si autorisé. Le résultat (succès/échec) est audité.</div></div>
+</div>
+<div class="note">
+  <strong>Invariant clé :</strong> une demande refusée n'atteint <em>jamais</em> l'exécuteur, et la décision
+  est toujours enregistrée — même un refus. Si l'écriture de l'audit échoue, l'exécution est abandonnée.
+</div>
+
+<h2>3. L'arborescence</h2>
+<div class="tree"><span class="dir">agent-access-control-lab/</span>
+├─ Cargo.toml                 <span class="cmt"># manifeste du crate + dépendances</span>
+├─ policy.json                <span class="cmt"># la politique d'autorisation (règles)</span>
+├─ README.md
+├─ <span class="dir">data/</span>
+│  └─ database.json           <span class="cmt"># magasin de données réel (alerts/users/incidents)</span>
+├─ <span class="dir">src/</span>
+│  ├─ lib.rs                  <span class="cmt"># déclare les modules de la bibliothèque</span>
+│  ├─ main.rs                 <span class="cmt"># démo en terminal (4 scénarios)</span>
+│  ├─ <span class="dir">bin/</span>
+│  │  ├─ server.rs            <span class="cmt"># serveur HTTP + endpoints + MCP/JSON-RPC</span>
+│  │  └─ dashboard.html       <span class="cmt"># UI web (vue pipeline)</span>
+│  ├─ <span class="dir">identity/</span>              <span class="cmt"># QUI fait la demande</span>
+│  ├─ <span class="dir">authz/</span>                 <span class="cmt"># vocabulaire demande + décision</span>
+│  ├─ <span class="dir">policy/</span>                <span class="cmt"># le cerveau : règles + moteur (PDP)</span>
+│  ├─ <span class="dir">tools/</span>                 <span class="cmt"># registre + exécuteurs</span>
+│  ├─ <span class="dir">audit/</span>                 <span class="cmt"># la trace (journal JSONL)</span>
+│  └─ <span class="dir">gateway/</span>               <span class="cmt"># le chef d'orchestre (PEP)</span>
+├─ <span class="dir">tests/</span>                    <span class="cmt"># tests d'intégration</span>
+└─ <span class="dir">docs/</span>                     <span class="cmt"># documentation (dont ce fichier)</span>
+</div>
+
+<h2>4. Chaque fichier, son rôle</h2>
+
+<div class="mod">
+  <div class="head"><div class="path">src/identity/</div><div class="role">Qui fait la demande — l'identité de l'agent.</div></div>
+  <table>
+    <tr><th>Fichier</th><th>Responsabilité</th></tr>
+    <tr><td><code>agent.rs</code></td><td>Types <code>Role</code>, <code>AgentId</code>, <code>AgentIdentity</code> — validés (pas de chaîne vide/invalide).</td></tr>
+    <tr><td><code>mod.rs</code></td><td>Expose les types du module.</td></tr>
+  </table>
+</div>
+
+<div class="mod">
+  <div class="head"><div class="path">src/authz/</div><div class="role">Le vocabulaire : ce qui est demandé, et ce qui est décidé.</div></div>
+  <table>
+    <tr><th>Fichier</th><th>Responsabilité</th></tr>
+    <tr><td><code>request.rs</code></td><td><code>ToolRequest</code> (identité + <code>Tool</code> + <code>Operation</code> + arguments + <code>RequestId</code> + horodatage).</td></tr>
+    <tr><td><code>decision.rs</code></td><td><code>Decision</code> et <code>Effect</code> (<span class="pill allow">Allow</span>/<span class="pill deny">Deny</span>/<span class="pill appr">RequireApproval</span>), <code>DenialReason</code>, <code>RuleId</code>.</td></tr>
+    <tr><td><code>mod.rs</code></td><td>Expose les types du module.</td></tr>
+  </table>
+</div>
+
+<div class="mod">
+  <div class="head"><div class="path">src/policy/ — le PDP (Policy Decision Point)</div><div class="role">Le cerveau : charge les règles et décide, de façon déterministe.</div></div>
+  <table>
+    <tr><th>Fichier</th><th>Responsabilité</th></tr>
+    <tr><td><code>rule.rs</code></td><td><code>Rule</code> : une règle (rôle + outil + opération → effet).</td></tr>
+    <tr><td><code>policy.rs</code></td><td><code>Policy</code> + <code>PolicyMetadata</code> : l'ensemble des règles et ses métadonnées.</td></tr>
+    <tr><td><code>engine.rs</code></td><td><code>PolicyEngine::evaluate</code> : applique <em>default-deny</em> et <em>deny-overrides</em>.</td></tr>
+    <tr><td><code>loader.rs</code></td><td><code>PolicyLoader</code> / <code>LoadedPolicy</code> : lit <code>policy.json</code> et le <strong>valide</strong> (schéma, IDs, doublons…).</td></tr>
+    <tr><td><code>mod.rs</code></td><td>Expose les types du module.</td></tr>
+  </table>
+</div>
+
+<div class="mod">
+  <div class="head"><div class="path">src/tools/</div><div class="role">Ce qui existe (registre) et ce qui exécute vraiment.</div></div>
+  <table>
+    <tr><th>Fichier</th><th>Responsabilité</th></tr>
+    <tr><td><code>registry.rs</code></td><td><code>ToolRegistry</code> : la liste des outils/opérations connus. Inconnu → refus (étape 2).</td></tr>
+    <tr><td><code>executor.rs</code></td><td>Le trait <code>ToolExecutor</code> + <code>MockToolExecutor</code> (fausses données) + <code>ExecutionResult</code> / <code>ExecutionError</code>.</td></tr>
+    <tr><td><code>file_executor.rs</code></td><td><code>FileToolExecutor</code> : le <strong>vrai</strong> exécuteur, lit/écrit <code>data/database.json</code>.</td></tr>
+    <tr><td><code>mod.rs</code></td><td>Expose les types du module.</td></tr>
+  </table>
+</div>
+
+<div class="mod">
+  <div class="head"><div class="path">src/audit/</div><div class="role">La trace : rien ne se passe sans être enregistré.</div></div>
+  <table>
+    <tr><th>Fichier</th><th>Responsabilité</th></tr>
+    <tr><td><code>record.rs</code></td><td><code>AuditRecord</code> (décision) + <code>ExecutionAuditRecord</code> / <code>ExecutionStatus</code> (résultat d'exécution).</td></tr>
+    <tr><td><code>logger.rs</code></td><td><code>AuditLogger</code> : écrit chaque enregistrement en JSONL (une ligne JSON par événement).</td></tr>
+    <tr><td><code>mod.rs</code></td><td>Expose les types du module.</td></tr>
+  </table>
+</div>
+
+<div class="mod">
+  <div class="head"><div class="path">src/gateway/ — le PEP (Policy Enforcement Point)</div><div class="role">Le chef d'orchestre : enchaîne registre → policy → audit → approbation → exécution.</div></div>
+  <table>
+    <tr><th>Fichier</th><th>Responsabilité</th></tr>
+    <tr><td><code>mod.rs</code></td><td><code>handle_request(...)</code> : les 6 étapes du §2. Types <code>ApprovalResponse</code>, <code>GatewayOutcome</code>, <code>GatewayError</code>.</td></tr>
+  </table>
+</div>
+
+<div class="mod">
+  <div class="head"><div class="path">src/ (racine) + bin/</div><div class="role">Les points d'entrée exécutables.</div></div>
+  <table>
+    <tr><th>Fichier</th><th>Responsabilité</th></tr>
+    <tr><td><code>lib.rs</code></td><td>Déclare les modules publics de la bibliothèque (<code>audit</code>, <code>authz</code>, <code>gateway</code>, <code>identity</code>, <code>policy</code>, <code>tools</code>).</td></tr>
+    <tr><td><code>main.rs</code></td><td>Démo en terminal : charge <code>policy.json</code> et joue 4 scénarios via la gateway.</td></tr>
+    <tr><td><code>bin/server.rs</code></td><td>Serveur HTTP (axum). Routes <code>GET /</code>, <code>POST /authorize</code>, <code>GET /audit</code>, <code>POST /mcp</code>. Démarrage fail-closed.</td></tr>
+    <tr><td><code>bin/dashboard.html</code></td><td>L'UI web : formulaire + presets, carte de décision, journal d'audit en direct, vue pipeline.</td></tr>
+  </table>
+</div>
+
+<div class="mod">
+  <div class="head"><div class="path">tests/</div><div class="role">Tests d'intégration (un fichier par brique).</div></div>
+  <table>
+    <tr><th>Fichier</th><th>Couvre</th></tr>
+    <tr><td><code>policy_engine_tests.rs</code></td><td>Décisions du moteur (default-deny, deny-overrides, correspondances).</td></tr>
+    <tr><td><code>policy_loader_tests.rs</code></td><td>Chargement et validation de <code>policy.json</code>.</td></tr>
+    <tr><td><code>audit_logger_tests.rs</code></td><td>Écriture du journal JSONL.</td></tr>
+    <tr><td><code>mock_tool_executor_tests.rs</code></td><td>L'exécuteur factice.</td></tr>
+    <tr><td><code>file_executor_tests.rs</code></td><td>Le vrai exécuteur sur fichier (lecture, suppression + persistance, erreurs).</td></tr>
+    <tr><td><code>gateway_tests.rs</code></td><td>Le flux complet : allow exécuté, deny jamais exécuté, audit avant exécution, approbation.</td></tr>
+  </table>
+</div>
+
+<h2>5. Les fonctions clés (comment le code fonctionne)</h2>
+<p>Quatre fonctions portent toute la solution. En les comprenant, on comprend le système.</p>
+
+<div class="mod">
+  <div class="head"><div class="path">handle_request() — src/gateway/mod.rs</div><div class="role">Le chef d'orchestre. C'est le cœur : tout appel d'outil passe par là.</div></div>
+  <table>
+    <tr><th>Entrée</th><td>la demande, le registre, la politique, un exécuteur, le logger, et une closure d'approbation.</td></tr>
+    <tr><th>Sortie</th><td><code>GatewayOutcome::Executed</code> (autorisé + résultat) ou <code>Blocked</code> (refusé) ; <code>GatewayError</code> si l'audit ou l'exécution casse.</td></tr>
+  </table>
+  <div style="padding:0 18px 14px">
+  <p class="muted" style="margin:12px 0 6px">Ce qu'elle fait, dans l'ordre :</p>
+  <ol style="margin:0;padding-left:20px">
+    <li>Valide l'outil/opération dans le registre → inconnu = <span class="pill deny">Deny</span> audité, retour immédiat.</li>
+    <li>Appelle <code>PolicyEngine::evaluate</code> pour obtenir la décision.</li>
+    <li>Écrit la décision dans l'audit <strong>avant</strong> toute exécution. Si l'écriture échoue → <code>GatewayError::Audit</code>, on n'exécute pas (fail-closed).</li>
+    <li>Selon l'effet : <span class="pill deny">Deny</span> → bloqué ; <span class="pill allow">Allow</span> → exécuté ; <span class="pill appr">RequireApproval</span> → on appelle la closure, exécuté seulement si « Approved ».</li>
+    <li>Après exécution, écrit le résultat (succès/échec) dans l'audit.</li>
+  </ol>
+  <p class="note" style="margin-top:14px"><strong>Invariant :</strong> une demande refusée n'atteint jamais l'exécuteur, et la décision est toujours tracée.</p>
+  </div>
+</div>
+
+<div class="mod">
+  <div class="head"><div class="path">PolicyEngine::evaluate() — src/policy/engine.rs</div><div class="role">La décision, 100 % déterministe : même demande + même politique = même réponse.</div></div>
+  <div style="padding:0 18px 14px">
+  <p class="muted" style="margin:12px 0 6px">La logique, dans l'ordre :</p>
+  <ol style="margin:0;padding-left:20px">
+    <li>Garde toutes les règles qui correspondent à <em>un</em> rôle de l'agent + l'outil + l'opération.</li>
+    <li>Aucune règle → <span class="pill deny">Deny</span> (<em>default-deny</em>, raison <code>no_matching_rule</code>).</li>
+    <li>Une règle <span class="pill deny">Deny</span> existe → <span class="pill deny">Deny</span> l'emporte (<em>deny-overrides</em>).</li>
+    <li>Sinon une règle <span class="pill appr">RequireApproval</span> → approbation requise.</li>
+    <li>Sinon <span class="pill allow">Allow</span>.</li>
+  </ol>
+  <p class="muted" style="margin-top:10px">La décision renvoyée porte l'effet, la raison lisible, l'ID de la règle qui a matché, et la raison du refus.</p>
+  </div>
+</div>
+
+<div class="mod">
+  <div class="head"><div class="path">PolicyLoader::load_file() — src/policy/loader.rs</div><div class="role">Charge <em>et valide</em> la politique. C'est le gardien du démarrage.</div></div>
+  <div style="padding:0 18px 14px">
+  <p class="muted" style="margin:12px 0 6px">Elle rejette (erreur <code>PolicyLoadError</code>, démarrage refusé) si :</p>
+  <ul style="margin:0;padding-left:20px">
+    <li>le fichier est illisible ou le JSON malformé ;</li>
+    <li>la version de schéma n'est pas <code>"1.0"</code> ;</li>
+    <li>métadonnées invalides (id/nom vides, révision = 0) ;</li>
+    <li>une règle a un identifiant/rôle/outil/opération invalide, ou un champ inconnu (<code>deny_unknown_fields</code>) ;</li>
+    <li>deux règles ont le même ID (doublon).</li>
+  </ul>
+  <p class="note" style="margin-top:14px"><strong>Pourquoi c'est critique :</strong> pas de politique valide = pas d'autorisation. Le serveur <em>refuse de démarrer</em> plutôt que de servir sans défense.</p>
+  </div>
+</div>
+
+<div class="mod">
+  <div class="head"><div class="path">AuditLogger::append() / append_execution() — src/audit/logger.rs</div><div class="role">La trace. Écriture en append-only, une ligne JSON par événement (JSONL).</div></div>
+  <div style="padding:0 18px 14px">
+  <ul style="margin:12px 0 0;padding-left:20px">
+    <li><code>append</code> écrit la <strong>décision</strong> (<code>record_type: "authorization"</code>) : identité, outil, opération, effet, règle, raison.</li>
+    <li><code>append_execution</code> écrit le <strong>résultat</strong> (<code>record_type: "execution"</code>) : succès ou échec + détail.</li>
+    <li>Les deux sont séparés <strong>exprès</strong> : un échec d'exécution ne peut pas effacer la décision qui l'a autorisé.</li>
+    <li>Fichier ouvert en <code>append</code> + <code>flush</code> à chaque écriture → rien ne se perd en cas d'arrêt.</li>
+  </ul>
+  </div>
+</div>
+
+<h2>6. Comment exécuter le projet</h2>
+<p class="muted">Prérequis : Rust + Cargo installés. Toutes les commandes se lancent à la racine <code>agent-access-control-lab/</code>.</p>
+
+<h3>Compiler</h3>
+<pre><code>cargo build</code></pre>
+
+<h3>Lancer tous les tests</h3>
+<pre><code>cargo test</code></pre>
+
+<h3>Démo en terminal (4 scénarios)</h3>
+<pre><code>cargo run --bin agent-access-control-lab</code></pre>
+<p class="muted">Affiche, pour chaque scénario, la décision et ce qui a été audité.</p>
+
+<h3>Serveur + dashboard web</h3>
+<pre><code>cargo run --bin server</code></pre>
+<p>Puis ouvrir <a href="http://127.0.0.1:3002">http://127.0.0.1:3002</a> dans un navigateur.
+Boutons de test rapide&nbsp;: <span class="pill allow">analyst · read</span>, <span class="pill deny">analyst · delete</span>,
+<span class="pill appr">admin · delete</span>, <span class="pill deny">unknown tool</span>.</p>
+
+<h3>Appeler l'endpoint MCP / JSON-RPC directement</h3>
+<p>Lister les outils&nbsp;:</p>
+<pre><code>curl -X POST http://127.0.0.1:3002/mcp \
+  -H "content-type: application/json" \
+  --data '{"jsonrpc":"2.0","id":1,"method":"tools/list"}'</code></pre>
+<p>Appeler un outil (lecture autorisée pour le rôle <code>analyst</code>)&nbsp;:</p>
+<pre><code>curl -X POST http://127.0.0.1:3002/mcp \
+  -H "content-type: application/json" \
+  --data '{"jsonrpc":"2.0","id":2,"method":"tools/call",
+    "params":{"name":"database.read","arguments":{"table":"alerts"},
+    "identity":{"agent_id":"mcp-agent","roles":["analyst"]}}}'</code></pre>
+<p>Une suppression par un <code>analyst</code> est refusée&nbsp;: la réponse est une erreur JSON-RPC
+<code>-32000</code> portant l'effet, la raison du refus et la règle qui a correspondu — l'outil n'est jamais appelé.</p>
+
+<div class="note">
+  <strong>Note Windows :</strong> un intercepteur local peut casser l'affichage de la réponse dans
+  <code>curl</code> (encodage HTTP chunked). Ajouter <code>--raw</code> pour voir le JSON brut. Ce n'est pas un bug du serveur.
+</div>
+
+<footer>
+  Agent Access Control Lab — branche <code>main2</code>. Prototype de recherche sécurité (OWASP ASI).
+  État : v0.4 complète (gateway, audit d'exécution, exécuteur réel, transport HTTP, MCP/JSON-RPC, fail-closed).
+  Prochaine phase : v0.5 (identité authentifiée, délégation, permissions à durée limitée, credential broker).
+</footer>
+
+</div>
+</body>
+</html>

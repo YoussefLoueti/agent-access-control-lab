@@ -1,0 +1,14 @@
+{
+  "alerts": [
+    { "id": 1, "severity": "high", "source": "wazuh", "message": "Brute force detected on ssh" },
+    { "id": 2, "severity": "medium", "source": "firewall", "message": "Port scan from 10.0.0.42" },
+    { "id": 3, "severity": "low", "source": "endpoint", "message": "USB device inserted" }
+  ],
+  "users": [
+    { "id": 1, "name": "Alice", "role": "analyst" },
+    { "id": 2, "name": "Bob", "role": "administrator" }
+  ],
+  "incidents": [
+    { "id": 1, "status": "open", "title": "Suspicious login" }
+  ]
+}

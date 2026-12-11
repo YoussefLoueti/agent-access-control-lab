@@ -1,0 +1,127 @@
+use std::fs::OpenOptions;
+use std::io::{self, Write};
+use std::path::PathBuf;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use serde_json::{Value, json};
+
+use super::{AuditRecord, ExecutionAuditRecord, ExecutionStatus};
+use crate::authz::{DenialReason, Effect};
+
+/// Appends authorization and execution audit records to a JSONL file.
+pub struct AuditLogger {
+    path: PathBuf,
+}
+
+impl AuditLogger {
+    pub fn new(path: impl Into<PathBuf>) -> Self {
+        Self { path: path.into() }
+    }
+
+    /// Appends one authorization decision record.
+    pub fn append(&self, record: &AuditRecord) -> io::Result<()> {
+        let timestamp = timestamp_value(record.timestamp())?;
+
+        let entry = json!({
+            "record_type": "authorization",
+            "request_id": record.request_id().as_str(),
+            "timestamp": timestamp,
+            "identity": {
+                "agent_id": record.identity().id().as_str(),
+                "roles": record.identity()
+                    .roles()
+                    .iter()
+                    .map(|role| role.as_str())
+                    .collect::<Vec<_>>()
+            },
+            "tool": record.tool().as_str(),
+            "operation": record.operation().as_str(),
+            "decision": {
+                "effect": match record.decision().effect() {
+                    Effect::Allow => "allow",
+                    Effect::Deny => "deny",
+                    Effect::RequireApproval => "require_approval",
+                },
+                "reason": record.decision().reason(),
+                "matched_rule_id": record
+                    .decision()
+                    .matched_rule_id()
+                    .map(|id| id.as_str()),
+                "denial_reason": record
+                    .decision()
+                    .denial_reason()
+                    .map(|reason| match reason {
+                        DenialReason::UnknownTool => "unknown_tool",
+                        DenialReason::UnknownOperation => "unknown_operation",
+                        DenialReason::NoMatchingRule => "no_matching_rule",
+                        DenialReason::ExplicitDeny => "explicit_deny",
+                    })
+            }
+        });
+
+        self.write_entry(&entry)
+    }
+
+    /// Appends one execution outcome record.
+    ///
+    /// Written separately from the authorization record so an execution
+    /// failure cannot erase the decision that authorized it.
+    pub fn append_execution(&self, record: &ExecutionAuditRecord) -> io::Result<()> {
+        let timestamp = timestamp_value(record.timestamp())?;
+
+        let entry = json!({
+            "record_type": "execution",
+            "request_id": record.request_id().as_str(),
+            "timestamp": timestamp,
+            "tool": record.tool().as_str(),
+            "operation": record.operation().as_str(),
+            "execution": {
+                "status": match record.status() {
+                    ExecutionStatus::Success => "success",
+                    ExecutionStatus::Failure => "failure",
+                },
+                "detail": record.detail(),
+            }
+        });
+
+        self.write_entry(&entry)
+    }
+
+    /// Serializes one JSON entry and appends it as a single line.
+    fn write_entry(&self, entry: &Value) -> io::Result<()> {
+        if let Some(parent) = self.path.parent()
+            && !parent.as_os_str().is_empty()
+        {
+            std::fs::create_dir_all(parent)?;
+        }
+
+        let mut line = Vec::new();
+
+        serde_json::to_writer(&mut line, entry)
+            .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
+
+        line.push(b'\n');
+
+        let mut file = OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&self.path)?;
+
+        file.write_all(&line)?;
+        file.flush()?;
+
+        Ok(())
+    }
+}
+
+/// Converts a timestamp into a `{ unix_seconds, subsec_nanos }` JSON object.
+fn timestamp_value(timestamp: SystemTime) -> io::Result<Value> {
+    let elapsed = timestamp
+        .duration_since(UNIX_EPOCH)
+        .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
+
+    Ok(json!({
+        "unix_seconds": elapsed.as_secs(),
+        "subsec_nanos": elapsed.subsec_nanos()
+    }))
+}
