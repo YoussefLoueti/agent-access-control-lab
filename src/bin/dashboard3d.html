@@ -1,0 +1,451 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Agent Access Control — Dashboard 3D</title>
+<style>
+  :root{
+    --bg:#0a0e14; --panel:rgba(18,23,31,.92); --line:#2a3240; --fg:#e6edf3; --muted:#9aa7b4;
+    --accent:#58a6ff; --allow:#3fb950; --deny:#f85149; --appr:#d29922; --v5:#a371f7;
+    --sans:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
+    --mono:ui-monospace,Consolas,"Liberation Mono",monospace;
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0;height:100%;background:var(--bg);color:var(--fg);font-family:var(--sans);overflow:hidden}
+  #app{position:fixed;inset:0}
+  canvas{display:block}
+  a{color:var(--accent)}
+
+  .lbl{font-size:12px;font-weight:600;color:var(--fg);background:rgba(10,14,20,.82);
+    border:1px solid var(--line);border-radius:7px;padding:4px 9px;white-space:nowrap;
+    pointer-events:none;transform:translate(-50%,-50%);text-shadow:0 1px 2px #000}
+  .lbl .s{display:block;font-weight:400;font-size:10px;color:var(--muted);font-family:var(--mono)}
+
+  header{position:absolute;top:0;left:0;right:0;padding:14px 20px;z-index:5;pointer-events:none;
+    background:linear-gradient(180deg,rgba(10,14,20,.92),transparent)}
+  header h1{margin:0;font-size:17px}
+  header p{margin:3px 0 0;font-size:12px;color:var(--muted)}
+  header a{pointer-events:auto}
+
+  .card{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:14px 16px;backdrop-filter:blur(6px)}
+  .card h2{margin:0 0 10px;font-size:12px;color:var(--muted);text-transform:uppercase;letter-spacing:.05em}
+
+  /* left control column */
+  #left{position:absolute;top:64px;left:16px;z-index:6;width:300px;display:flex;flex-direction:column;gap:14px;max-height:calc(100vh - 160px);overflow:auto}
+  label{display:block;font-size:11px;color:var(--muted);margin:9px 0 3px}
+  input[type=text],textarea{width:100%;background:#0d1117;border:1px solid var(--line);border-radius:6px;
+    color:var(--fg);padding:7px 9px;font-size:12px;font-family:var(--mono)}
+  textarea{resize:vertical;min-height:46px}
+  .presets{display:flex;flex-wrap:wrap;gap:6px}
+  .presets button{cursor:pointer;border:1px solid var(--line);background:#1c2330;color:var(--fg);border-radius:6px;padding:5px 9px;font-size:11px}
+  .presets button:hover{border-color:var(--accent)}
+  .rowck{display:flex;align-items:center;gap:8px;margin-top:10px}
+  .send{width:100%;margin-top:12px;padding:9px;font-size:13px;font-weight:600;color:#fff;background:var(--accent);border:1px solid var(--accent);border-radius:8px;cursor:pointer}
+  .send:hover{filter:brightness(1.08)}
+
+  /* right column */
+  #right{position:absolute;top:64px;right:16px;z-index:6;width:290px;display:flex;flex-direction:column;gap:14px;max-height:calc(100vh - 90px);overflow:auto}
+  .metrics{display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px}
+  .metric{background:#0d1117;border:1px solid var(--line);border-radius:8px;padding:8px}
+  .metric .v{font-size:20px;font-weight:700}
+  .metric .k{font-size:10px;color:var(--muted);text-transform:uppercase;letter-spacing:.03em}
+  .metric.allow .v{color:var(--allow)} .metric.deny .v{color:var(--deny)} .metric.appr .v{color:var(--appr)}
+
+  .badge{display:inline-block;padding:3px 10px;border-radius:999px;font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.03em}
+  .badge.allow{background:rgba(63,185,80,.18);color:var(--allow)}
+  .badge.deny{background:rgba(248,81,73,.18);color:var(--deny)}
+  .badge.require_approval{background:rgba(210,153,34,.18);color:var(--appr)}
+  .badge.error{background:rgba(154,167,180,.18);color:var(--muted)}
+  .kv{margin-top:8px;font-size:12px} .kv b{color:var(--muted);font-weight:400}
+  pre{background:#0d1117;border:1px solid var(--line);border-radius:6px;padding:9px;overflow:auto;font-size:11px;margin:9px 0 0;max-height:150px}
+
+  .rules{font-size:11px;font-family:var(--mono)}
+  .rules .r{display:flex;justify-content:space-between;gap:8px;padding:4px 0;border-bottom:1px solid var(--line)}
+  .rules .r:last-child{border-bottom:none}
+  .tagd{color:var(--allow)} .tagd.deny{color:var(--deny)} .tagd.require_approval{color:var(--appr)}
+
+  /* bottom audit feed */
+  #feed{position:absolute;bottom:16px;left:16px;z-index:6;width:300px;max-height:230px;overflow:auto}
+  #feed .hd{display:flex;align-items:center;justify-content:space-between}
+  #feed .auto{font-size:10px;color:var(--muted);display:flex;align-items:center;gap:5px;cursor:pointer}
+  .log{font-size:11px;font-family:var(--mono);line-height:1.7}
+  .log .e{display:flex;gap:7px;border-bottom:1px solid var(--line);padding:3px 0}
+  .log .e:last-child{border-bottom:none}
+  .log .t{color:var(--muted)}
+  .log .a{color:var(--allow)} .log .d{color:var(--deny)} .log .p{color:var(--appr)} .log .x{color:var(--muted)}
+
+  #controls{position:absolute;bottom:16px;left:50%;transform:translateX(-50%);z-index:6;display:flex;gap:8px}
+  #controls button{font-size:12px;color:var(--fg);background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:7px 12px;cursor:pointer}
+  #controls button:hover{border-color:var(--accent)}
+
+  #err{position:absolute;inset:0;display:none;place-items:center;z-index:9;padding:40px;text-align:center}
+  #err div{max-width:520px;background:var(--panel);border:1px solid var(--deny);border-radius:12px;padding:24px;font-size:14px}
+  .scroll::-webkit-scrollbar{width:7px} .scroll::-webkit-scrollbar-thumb{background:#2a3240;border-radius:4px}
+</style>
+</head>
+<body>
+<div id="app"></div>
+
+<header>
+  <h1>Agent Access Control — Dashboard 3D</h1>
+  <p>Envoie une requête, regarde-la traverser la couche de sécurité en direct. · <a href="/classic">vue classique</a></p>
+</header>
+
+<div id="left" class="scroll">
+  <section class="card">
+    <h2>Requête d'outil</h2>
+    <div class="presets">
+      <button data-p="read">analyst · read</button>
+      <button data-p="delete">analyst · delete</button>
+      <button data-p="admin">admin · delete</button>
+      <button data-p="unknown">outil inconnu</button>
+    </div>
+    <label>Agent ID</label><input id="agent_id" type="text" value="demo-agent">
+    <label>Rôles (séparés par des virgules)</label><input id="roles" type="text" value="analyst">
+    <label>Outil</label><input id="tool" type="text" value="database">
+    <label>Opération</label><input id="operation" type="text" value="read">
+    <label>Arguments (JSON)</label><textarea id="arguments">{ "table": "alerts" }</textarea>
+    <div class="rowck"><input id="approve" type="checkbox"><label for="approve" style="margin:0">Approuver si approbation requise</label></div>
+    <button class="send" id="send">▶ Envoyer la requête</button>
+  </section>
+
+  <section class="card">
+    <h2>Politique en vigueur</h2>
+    <div class="rules" id="rules"><span style="color:var(--muted)">chargement…</span></div>
+  </section>
+</div>
+
+<div id="right" class="scroll">
+  <section class="card">
+    <h2>Statistiques</h2>
+    <div class="metrics">
+      <div class="metric"><div class="v" id="m_total">0</div><div class="k">requêtes</div></div>
+      <div class="metric allow"><div class="v" id="m_allow">0</div><div class="k">allow</div></div>
+      <div class="metric deny"><div class="v" id="m_deny">0</div><div class="k">deny</div></div>
+      <div class="metric appr"><div class="v" id="m_appr">0</div><div class="k">approval</div></div>
+      <div class="metric allow"><div class="v" id="m_ok">0</div><div class="k">exéc. ok</div></div>
+      <div class="metric deny"><div class="v" id="m_fail">0</div><div class="k">exéc. ko</div></div>
+    </div>
+  </section>
+
+  <section class="card" id="decision" style="display:none">
+    <h2>Décision</h2>
+    <span class="badge" id="badge"></span>
+    <div class="kv"><b>raison :</b> <span id="reason"></span></div>
+    <div class="kv"><b>règle :</b> <span id="rule" class="mono"></span></div>
+    <div class="kv"><b>exécuté :</b> <span id="executed"></span></div>
+    <pre id="output" style="display:none"></pre>
+  </section>
+</div>
+
+<section class="card" id="feed" class="scroll">
+  <div class="hd"><h2 style="margin:0">Journal d'audit</h2>
+    <label class="auto"><input id="auto" type="checkbox" checked> auto</label></div>
+  <div class="log" id="log" style="margin-top:8px"><span style="color:var(--muted)">aucun enregistrement</span></div>
+</section>
+
+<div id="controls">
+  <button id="btnReset">Recentrer la caméra</button>
+</div>
+
+<div id="err"><div>
+  <strong>La scène 3D n'a pas pu charger Three.js.</strong><br><br>
+  Cette page charge Three.js depuis un CDN (connexion internet requise). L'aperçu intégré peut bloquer le CDN :
+  ouvre <span class="mono">http://127.0.0.1:3002</span> dans Chrome/Edge, ou utilise la <a href="/classic">vue classique</a> (sans CDN).
+</div></div>
+
+<script type="importmap">
+{ "imports": {
+  "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+  "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+}}
+</script>
+
+<script type="module">
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { CSS2DRenderer, CSS2DObject } from 'three/addons/renderers/CSS2DRenderer.js';
+
+const COL = { accent:0x58a6ff, allow:0x3fb950, deny:0xf85149, appr:0xd29922, dim:0x3b4a5c, base:0x19222f };
+const $ = id => document.getElementById(id);
+
+// ---- scene ----
+const app = $('app');
+const scene = new THREE.Scene();
+scene.fog = new THREE.Fog(0x0a0e14, 42, 100);
+const camera = new THREE.PerspectiveCamera(55, innerWidth/innerHeight, 0.1, 1000);
+const HOME = new THREE.Vector3(2.5, 9, 33);
+camera.position.copy(HOME);
+
+const renderer = new THREE.WebGLRenderer({ antialias:true, alpha:true });
+renderer.setSize(innerWidth, innerHeight); renderer.setPixelRatio(Math.min(devicePixelRatio,2));
+app.appendChild(renderer.domElement);
+
+const labelRenderer = new CSS2DRenderer();
+labelRenderer.setSize(innerWidth, innerHeight);
+labelRenderer.domElement.style.cssText = 'position:absolute;top:0;pointer-events:none';
+app.appendChild(labelRenderer.domElement);
+
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.enableDamping = true; controls.target.set(2.5, 0, 0);
+
+scene.add(new THREE.AmbientLight(0xffffff, 0.8));
+const key = new THREE.DirectionalLight(0xffffff, 1.1); key.position.set(10,20,15); scene.add(key);
+const rim = new THREE.DirectionalLight(0x58a6ff, 0.5); rim.position.set(-15,5,-10); scene.add(rim);
+const grid = new THREE.GridHelper(90, 45, 0x223044, 0x15202c); grid.position.y = -6; scene.add(grid);
+
+const clickable = [];
+function label(text, sub, parent){
+  const el = document.createElement('div');
+  el.className = 'lbl'; el.innerHTML = text + (sub?`<span class="s">${sub}</span>`:'');
+  const o = new CSS2DObject(el); o.position.set(0,1.85,0); parent.add(o);
+}
+function node(o){
+  const g = new THREE.Group(); g.position.set(o.x, o.y||0, o.z||0);
+  const geo = new THREE.BoxGeometry(o.w||3.2, o.h||2.5, o.d||1.3);
+  const mat = new THREE.MeshStandardMaterial({ color:o.color||COL.base, roughness:.55, metalness:.1, transparent:true, opacity:.96 });
+  const mesh = new THREE.Mesh(geo, mat);
+  mesh.userData = { title:o.title, tag:o.tag, desc:o.desc };
+  const edges = new THREE.LineSegments(new THREE.EdgesGeometry(geo), new THREE.LineBasicMaterial({ color:o.edge||COL.accent, transparent:true, opacity:.75 }));
+  g.add(mesh); g.add(edges); label(o.title, o.tag, g); scene.add(g);
+  clickable.push(mesh);
+  g.userData = { mesh, edges, baseColor:o.color||COL.base, baseEdge:o.edge||COL.accent };
+  return g;
+}
+function link(a, b, color=COL.dim, dashed=false){
+  const mat = dashed
+    ? new THREE.LineDashedMaterial({ color, dashSize:.5, gapSize:.35, transparent:true, opacity:.55 })
+    : new THREE.LineBasicMaterial({ color, transparent:true, opacity:.5 });
+  const line = new THREE.Line(new THREE.BufferGeometry().setFromPoints([a.position.clone(), b.position.clone()]), mat);
+  if (dashed) line.computeLineDistances();
+  scene.add(line); return line;
+}
+
+const agent = node({ x:-15, w:3.6, h:3, d:2, color:0x14212e, edge:COL.accent, title:'Agent IA', tag:'client',
+  desc:"L'agent qui veut appeler un outil. Aucun accès direct : tout passe par la gateway." });
+const tools = node({ x:16, w:3.6, h:3, d:2, color:0x14212e, edge:COL.allow, title:'Outils / Données', tag:'database.json',
+  desc:"Les outils réels. Atteints uniquement si la demande est autorisée." });
+
+const stageDefs = [
+  ['1 · Request','ToolRequest',"Identité (agent + rôles), outil, opération, arguments."],
+  ['2 · Registry','ToolRegistry',"Valide que l'outil/opération existe. Inconnu → refus."],
+  ['3 · Policy','PolicyEngine',"Décision déterministe : Allow / Deny / RequireApproval."],
+  ['4 · Audit','AuditLogger',"Décision écrite AVANT exécution (fail-closed)."],
+  ['5 · Approval','human gate',"Si RequireApproval : un humain approuve ou rejette."],
+  ['6 · Execution','ToolExecutor',"Si autorisé : exécute, puis audite le résultat."],
+];
+const stageX = i => -9 + i*3.9;
+const stages = stageDefs.map((s,i)=> node({ x:stageX(i), title:s[0], tag:s[1], desc:s[2], edge:COL.accent }));
+label('GATEWAY — couche de sécurité (PEP)', 'handle_request()', (()=>{const g=new THREE.Group();g.position.set(3.5,4.4,0);scene.add(g);return g;})());
+
+const policyCfg = node({ x:stageX(2), y:-5, w:3, h:1.8, d:1.2, color:0x1a1530, edge:COL.appr, title:'policy.json', tag:'PolicyLoader',
+  desc:"Chargée et validée au démarrage. Invalide → le serveur refuse de démarrer." });
+const journal = node({ x:stageX(3), y:-5, w:3, h:1.8, d:1.2, color:0x14212e, edge:COL.accent, title:'Journal JSONL', tag:'audit',
+  desc:"Trace append-only : une ligne par décision et par exécution." });
+
+link(agent, stages[0]);
+for (let i=0;i<stages.length-1;i++) link(stages[i], stages[i+1]);
+link(stages[5], tools, COL.allow);
+link(stages[2], policyCfg, COL.appr, true);
+link(stages[3], journal, COL.accent, true);
+
+// packet
+const packet = new THREE.Mesh(new THREE.SphereGeometry(0.42,24,24),
+  new THREE.MeshStandardMaterial({ color:COL.accent, emissive:COL.accent, emissiveIntensity:.9 }));
+packet.visible = false; scene.add(packet);
+const PATH = [agent.position, ...stages.map(s=>s.position), tools.position];
+
+// ---- node selection ----
+const ray = new THREE.Raycaster(), m = new THREE.Vector2();
+renderer.domElement.addEventListener('pointerdown', e=>{
+  m.x=(e.clientX/innerWidth)*2-1; m.y=-(e.clientY/innerHeight)*2+1;
+  ray.setFromCamera(m,camera);
+  const hit = ray.intersectObjects(clickable)[0];
+  if (hit){ const u=hit.object.userData; showDecisionText(u.title, u.tag, u.desc); }
+});
+
+// ---- stage coloring ----
+function resetStages(){
+  stages.forEach(g=>{
+    g.userData.mesh.material.color.setHex(g.userData.baseColor);
+    g.userData.mesh.material.emissive.setHex(0x000000);
+    g.userData.edges.material.color.setHex(g.userData.baseEdge);
+    g.userData.mesh.scale.set(1,1,1);
+  });
+}
+const CLS_COL = { pass:COL.allow, stop:COL.deny, pending:COL.appr, skip:0x6e7781 };
+function paintStage(i, cls){
+  const c = CLS_COL[cls] || COL.accent;
+  const g = stages[i];
+  g.userData.edges.material.color.setHex(c);
+  g.userData.mesh.material.emissive.setHex(cls==='skip'?0x000000:c);
+  g.userData.mesh.material.emissiveIntensity = cls==='skip'?0:0.28;
+  if (cls==='skip') g.userData.mesh.material.opacity = 0.5; else g.userData.mesh.material.opacity = 0.96;
+}
+
+// stage status from the real decision (mirrors the Rust gateway order)
+function computeStages(d){
+  const S=(cls,st)=>({cls,st});
+  if (d.effect==='error') return [S('stop','invalide'),S('skip'),S('skip'),S('skip'),S('skip'),S('skip')];
+  if (d.denial_reason==='unknown_tool'||d.denial_reason==='unknown_operation')
+    return [S('pass'),S('stop',d.denial_reason),S('skip'),S('pass'),S('skip'),S('skip')];
+  if (d.effect==='deny') return [S('pass'),S('pass'),S('stop','deny'),S('pass'),S('skip'),S('skip')];
+  if (d.effect==='require_approval'){
+    const ap = d.executed?S('pass','approved'):S('stop','rejected');
+    return [S('pass'),S('pass'),S('pending'),S('pass'),ap,d.executed?S('pass'):S('skip')];
+  }
+  return [S('pass'),S('pass'),S('pass'),S('pass'),S('skip'),d.executed?S('pass'):S('stop','échec')];
+}
+
+// ---- animate a decision through the pipeline ----
+let anim = null;
+function runDecision(d){
+  resetStages();
+  const st = computeStages(d);
+  const stopIdx = st.findIndex(s=>s.cls==='stop');
+  const endPathIdx = stopIdx>=0 ? stopIdx+1 : PATH.length-1; // path index to travel to
+  const finalColor = stopIdx>=0 ? COL.deny : COL.allow;
+  anim = { st, stopIdx, endPathIdx, finalColor, t:0, done:false };
+  packet.visible = true;
+}
+function tickAnim(dt){
+  if (!anim || anim.done) return;
+  anim.t += dt*1.6;
+  const seg = Math.floor(anim.t);
+  // paint stages as the packet reaches them
+  for (let i=0;i<=Math.min(seg, anim.st.length-1);i++){
+    if (i<=anim.endPathIdx-1) paintStage(i, anim.st[i].cls);
+  }
+  if (anim.t >= anim.endPathIdx){
+    packet.position.copy(PATH[anim.endPathIdx]);
+    packet.material.color.setHex(anim.finalColor); packet.material.emissive.setHex(anim.finalColor);
+    // emphasize the decisive stage
+    if (anim.stopIdx>=0) stages[anim.stopIdx].userData.mesh.scale.set(1.14,1.14,1.14);
+    anim.done = true;
+    setTimeout(()=>{ if(anim&&anim.done) packet.visible=false; }, 1400);
+    return;
+  }
+  const f = anim.t - seg;
+  packet.position.lerpVectors(PATH[seg], PATH[seg+1], f);
+  packet.position.y += Math.sin(f*Math.PI)*0.6;
+  const cls = anim.st[Math.min(seg, anim.st.length-1)].cls;
+  const c = CLS_COL[cls]||COL.accent;
+  packet.material.color.setHex(c); packet.material.emissive.setHex(c);
+}
+
+// ---- data / API ----
+const presets = {
+  read:    {roles:'analyst',tool:'database',operation:'read',args:'{ "table": "alerts" }'},
+  delete:  {roles:'analyst',tool:'database',operation:'delete',args:'{ "table": "alerts" }'},
+  admin:   {roles:'administrator',tool:'database',operation:'delete',args:'{ "table": "incidents" }'},
+  unknown: {roles:'analyst',tool:'payments',operation:'transfer',args:'{}'},
+};
+for (const b of document.querySelectorAll('.presets button')) b.addEventListener('click', ()=>{
+  const p = presets[b.dataset.p];
+  $('roles').value=p.roles; $('tool').value=p.tool; $('operation').value=p.operation; $('arguments').value=p.args;
+});
+
+$('send').addEventListener('click', send);
+async function send(){
+  let args;
+  try { args = JSON.parse($('arguments').value || '{}'); }
+  catch { alert('Arguments : JSON invalide'); return; }
+  const body = {
+    agent_id:$('agent_id').value,
+    roles:$('roles').value.split(',').map(r=>r.trim()).filter(Boolean),
+    tool:$('tool').value, operation:$('operation').value, arguments:args, approve:$('approve').checked,
+  };
+  let d;
+  try { d = await (await fetch('/authorize',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(body)})).json(); }
+  catch(e){ alert('Serveur injoignable'); return; }
+  showDecision(d); runDecision(d); loadAudit();
+}
+
+function showDecision(d){
+  $('decision').style.display='block';
+  const b=$('badge'); b.textContent=d.effect+(d.denial_reason?' · '+d.denial_reason:''); b.className='badge '+d.effect;
+  $('reason').textContent=d.error||d.reason; $('rule').textContent=d.matched_rule_id||'—';
+  $('executed').textContent=d.executed?'oui':'non';
+  const o=$('output');
+  if (d.output){ o.style.display='block'; o.textContent=JSON.stringify(d.output,null,2); } else o.style.display='none';
+}
+function showDecisionText(title, tag, desc){
+  $('decision').style.display='block';
+  $('badge').textContent=tag||''; $('badge').className='badge';
+  $('reason').textContent=desc||''; $('rule').textContent=title||'—'; $('executed').textContent='—';
+  $('output').style.display='none';
+}
+
+function esc(v){ return String(v==null?'':v).replace(/[&<>]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;'}[c])); }
+
+async function loadAudit(){
+  let recs;
+  try { recs = await (await fetch('/audit')).json(); } catch { return; }
+  // metrics
+  let allow=0,deny=0,appr=0,ok=0,fail=0,auth=0;
+  for (const r of recs){
+    if (r.record_type==='execution'){ if(r.execution?.status==='success') ok++; else fail++; }
+    else { auth++; const e=r.decision?.effect; if(e==='allow')allow++; else if(e==='deny')deny++; else if(e==='require_approval')appr++; }
+  }
+  $('m_total').textContent=auth; $('m_allow').textContent=allow; $('m_deny').textContent=deny;
+  $('m_appr').textContent=appr; $('m_ok').textContent=ok; $('m_fail').textContent=fail;
+  // feed
+  const log=$('log');
+  if(!recs.length){ log.innerHTML='<span style="color:var(--muted)">aucun enregistrement</span>'; return; }
+  log.innerHTML='';
+  for (const r of recs.slice().reverse().slice(0,40)){
+    const exec = r.record_type==='execution';
+    const val = exec ? (r.execution?.status||'') : (r.decision?.effect||'');
+    const cls = exec ? (val==='success'?'a':'d') : (val==='allow'?'a':val==='deny'?'d':val==='require_approval'?'p':'x');
+    const e=document.createElement('div'); e.className='e';
+    e.innerHTML = `<span class="t">${esc((r.request_id||'').slice(-6))}</span>`
+      + `<span>${esc(r.tool)}/${esc(r.operation)}</span>`
+      + `<span class="${cls}" style="margin-left:auto">${esc(val)}</span>`;
+    log.appendChild(e);
+  }
+}
+
+async function loadPolicy(){
+  let p;
+  try { p = await (await fetch('/policy')).json(); } catch { return; }
+  const el=$('rules'); el.innerHTML='';
+  for (const r of p.rules){
+    const d=document.createElement('div'); d.className='r';
+    d.innerHTML = `<span>${esc(r.role)} · ${esc(r.tool)}/${esc(r.operation)}</span>`
+      + `<span class="tagd ${r.effect}">${esc(r.effect)}</span>`;
+    el.appendChild(d);
+  }
+  if(!p.rules.length) el.innerHTML='<span style="color:var(--muted)">aucune règle</span>';
+}
+
+// auto-refresh
+let timer=null;
+function setAuto(on){ clearInterval(timer); if(on) timer=setInterval(loadAudit, 2000); }
+$('auto').addEventListener('change', e=>setAuto(e.target.checked));
+setAuto(true);
+
+$('btnReset').addEventListener('click', ()=>{ camera.position.copy(HOME); controls.target.set(2.5,0,0); });
+
+// ---- loop ----
+const clock = new THREE.Clock();
+function loop(){
+  requestAnimationFrame(loop);
+  tickAnim(clock.getDelta());
+  controls.update();
+  renderer.render(scene, camera);
+  labelRenderer.render(scene, camera);
+}
+loop();
+addEventListener('resize', ()=>{
+  camera.aspect=innerWidth/innerHeight; camera.updateProjectionMatrix();
+  renderer.setSize(innerWidth,innerHeight); labelRenderer.setSize(innerWidth,innerHeight);
+});
+
+loadAudit(); loadPolicy();
+</script>
+<script>
+setTimeout(()=>{ if(!document.querySelector('#app canvas')) document.getElementById('err').style.display='grid'; }, 3500);
+</script>
+</body>
+</html>

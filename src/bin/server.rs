@@ -79,8 +79,10 @@ async fn main() {
 
     let app = Router::new()
         .route("/", get(index))
+        .route("/classic", get(classic))
         .route("/authorize", post(authorize))
         .route("/audit", get(audit))
+        .route("/policy", get(policy_view))
         .route("/mcp", post(mcp))
         .with_state(state);
 
@@ -105,7 +107,42 @@ fn fatal(message: &str) -> ! {
 }
 
 async fn index() -> Html<&'static str> {
+    Html(include_str!("dashboard3d.html"))
+}
+
+/// The original flat dashboard, kept as an offline-friendly fallback
+/// (it needs no CDN, unlike the 3D view).
+async fn classic() -> Html<&'static str> {
     Html(include_str!("dashboard.html"))
+}
+
+/// Returns the loaded policy (metadata + rules) so the dashboard can show
+/// exactly which rules are in force.
+async fn policy_view(State(state): State<Arc<AppState>>) -> Json<Value> {
+    let loaded = &state.policy;
+    let rules: Vec<Value> = loaded
+        .policy()
+        .rules()
+        .iter()
+        .map(|rule| {
+            json!({
+                "id": rule.id().as_str(),
+                "role": rule.role().as_str(),
+                "tool": rule.tool().as_str(),
+                "operation": rule.operation().as_str(),
+                "effect": effect_str(rule.effect()),
+            })
+        })
+        .collect();
+
+    Json(json!({
+        "metadata": {
+            "policy_id": loaded.metadata().policy_id(),
+            "name": loaded.metadata().name(),
+            "revision": loaded.metadata().revision(),
+        },
+        "rules": rules,
+    }))
 }
 
 async fn audit(State(state): State<Arc<AppState>>) -> Json<Vec<Value>> {
