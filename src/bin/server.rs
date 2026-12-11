@@ -5,9 +5,15 @@
 //! This is a prototype transport, not a production MCP gateway.
 //!
 //! Routes:
-//! - `GET  /`          -> the dashboard page
-//! - `POST /authorize` -> run one request through the gateway, return the decision
+//! - `GET  /`          -> the 3D dashboard (`/classic` = flat fallback)
+//! - `POST /authorize` -> authenticate the token, run the request through the gateway
 //! - `GET  /audit`     -> the audit trail as a JSON array
+//! - `GET  /policy`    -> the policy in force
+//! - `POST /mcp`       -> MCP / JSON-RPC 2.0 (tools/list, tools/call)
+//!
+//! Identity (v0.5): callers present a bearer token. The token is checked
+//! against the credential store and the agent id + roles are taken from the
+//! store — never from the request body. No valid token, no request.
 
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -28,7 +34,7 @@ use agent_access_control_lab::authz::{
 use agent_access_control_lab::gateway::{
     ApprovalResponse, GatewayError, GatewayOutcome, handle_request,
 };
-use agent_access_control_lab::identity::{AgentId, AgentIdentity, Role};
+use agent_access_control_lab::identity::{AgentIdentity, AuthError, CredentialStore};
 use agent_access_control_lab::policy::{LoadedPolicy, PolicyLoader};
 use agent_access_control_lab::tools::{FileToolExecutor, ToolRegistry};
 
@@ -37,11 +43,13 @@ use agent_access_control_lab::tools::{FileToolExecutor, ToolRegistry};
 const POLICY_PATH: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/policy.json");
 const AUDIT_PATH: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/audit/demo.jsonl");
 const DATA_PATH: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/data/database.json");
+const CREDENTIALS_PATH: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/credentials.json");
 const ADDR: &str = "127.0.0.1:3002";
 
 /// Shared, read-only application state. All components are immutable at the
 /// request boundary (the logger only appends), so no lock is needed.
 struct AppState {
+    credentials: CredentialStore,
     policy: LoadedPolicy,
     registry: ToolRegistry,
     executor: FileToolExecutor,
@@ -58,6 +66,12 @@ async fn main() {
         Err(error) => fatal(&format!("cannot load policy {POLICY_PATH}: {error:?}")),
     };
 
+    // Fail closed: without a credential store no caller can be authenticated.
+    let credentials = match CredentialStore::load_file(CREDENTIALS_PATH) {
+        Ok(credentials) => credentials,
+        Err(error) => fatal(&format!("cannot load credentials {CREDENTIALS_PATH}: {error:?}")),
+    };
+
     let mut registry = ToolRegistry::new();
     if let Err(error) = registry.register(
         Tool::new("database").unwrap(),
@@ -70,6 +84,7 @@ async fn main() {
     }
 
     let state = Arc::new(AppState {
+        credentials,
         policy,
         registry,
         executor: FileToolExecutor::new(DATA_PATH),
@@ -162,9 +177,16 @@ async fn authorize(
     State(state): State<Arc<AppState>>,
     Json(payload): Json<AuthorizeRequest>,
 ) -> Json<AuthorizeResponse> {
-    let request = match build_request(&payload) {
+    // 0. Authentication. The identity comes from the credential store; any
+    //    agent id or roles the caller might send are ignored.
+    let identity = match authenticate(&state, &payload.token, &payload.tool, &payload.operation) {
+        Ok(identity) => identity,
+        Err(reason) => return Json(AuthorizeResponse::unauthenticated(reason)),
+    };
+
+    let request = match build_request(&identity, &payload.tool, &payload.operation, &payload.arguments) {
         Ok(request) => request,
-        Err(message) => return Json(AuthorizeResponse::error(message)),
+        Err(message) => return Json(AuthorizeResponse::error(message).with_identity(&identity)),
     };
 
     let approve = |_: &ToolRequest, _: &Decision| {
@@ -184,15 +206,41 @@ async fn authorize(
         approve,
     );
 
-    Json(AuthorizeResponse::from_outcome(outcome))
+    Json(AuthorizeResponse::from_outcome(outcome).with_identity(&identity))
+}
+
+/// Authenticates a bearer token. A failure is written to the audit trail —
+/// a refused credential is a security signal (forged or leaked token, brute
+/// force) — and the request is refused either way.
+fn authenticate(
+    state: &AppState,
+    token: &str,
+    tool: &str,
+    operation: &str,
+) -> Result<AgentIdentity, &'static str> {
+    state.credentials.authenticate(token).map_err(|error| {
+        let reason = auth_str(error);
+        // Already refusing; a failed audit write must not turn into access.
+        if let Err(io_error) = state.logger.append_auth_failure(tool, operation, reason) {
+            eprintln!("WARN: could not audit failed authentication: {io_error}");
+        }
+        reason
+    })
+}
+
+fn auth_str(error: AuthError) -> &'static str {
+    match error {
+        AuthError::MissingToken => "missing_token",
+        AuthError::UnknownToken => "unknown_token",
+    }
 }
 
 /// Body of a `POST /authorize` request.
 #[derive(Deserialize)]
 struct AuthorizeRequest {
-    agent_id: String,
+    /// Bearer token proving the caller's identity.
     #[serde(default)]
-    roles: Vec<String>,
+    token: String,
     tool: String,
     operation: String,
     #[serde(default)]
@@ -211,66 +259,89 @@ struct AuthorizeResponse {
     executed: bool,
     output: Option<Value>,
     error: Option<String>,
+    authenticated: bool,
+    agent_id: Option<String>,
+    roles: Vec<String>,
 }
 
 impl AuthorizeResponse {
-    fn error(message: String) -> Self {
+    /// A response with the given effect and reason and every other field empty.
+    fn blank(effect: &str, reason: String) -> Self {
         Self {
-            effect: "error".to_owned(),
-            reason: message.clone(),
+            effect: effect.to_owned(),
+            reason,
             matched_rule_id: None,
             denial_reason: None,
             executed: false,
             output: None,
-            error: Some(message),
+            error: None,
+            authenticated: false,
+            agent_id: None,
+            roles: Vec::new(),
         }
+    }
+
+    fn error(message: String) -> Self {
+        Self {
+            error: Some(message.clone()),
+            ..Self::blank("error", message)
+        }
+    }
+
+    fn unauthenticated(reason: &str) -> Self {
+        Self {
+            denial_reason: Some(reason.to_owned()),
+            ..Self::blank(
+                "unauthenticated",
+                format!("Authentication failed ({reason}): the request was refused."),
+            )
+        }
+    }
+
+    /// Attaches the authenticated identity (taken from the credential store).
+    fn with_identity(mut self, identity: &AgentIdentity) -> Self {
+        self.authenticated = true;
+        self.agent_id = Some(identity.id().as_str().to_owned());
+        self.roles = identity.roles().iter().map(|role| role.as_str().to_owned()).collect();
+        self
     }
 
     fn from_outcome(outcome: Result<GatewayOutcome, GatewayError>) -> Self {
         match outcome {
             Ok(GatewayOutcome::Executed { decision, result }) => Self {
-                effect: effect_str(decision.effect()).to_owned(),
-                reason: decision.reason().to_owned(),
                 matched_rule_id: decision.matched_rule_id().map(|id| id.as_str().to_owned()),
-                denial_reason: None,
                 executed: true,
                 output: Some(result.output().clone()),
-                error: None,
+                ..Self::blank(effect_str(decision.effect()), decision.reason().to_owned())
             },
             Ok(GatewayOutcome::Blocked { decision }) => Self {
-                effect: effect_str(decision.effect()).to_owned(),
-                reason: decision.reason().to_owned(),
                 matched_rule_id: decision.matched_rule_id().map(|id| id.as_str().to_owned()),
                 denial_reason: decision.denial_reason().map(denial_str),
-                executed: false,
-                output: None,
-                error: None,
+                ..Self::blank(effect_str(decision.effect()), decision.reason().to_owned())
             },
             Err(error) => Self::error(format!("{error:?}")),
         }
     }
 }
 
-fn build_request(payload: &AuthorizeRequest) -> Result<ToolRequest, String> {
-    let agent_id = AgentId::new(payload.agent_id.clone()).map_err(|error| format!("{error:?}"))?;
-
-    let mut roles = Vec::with_capacity(payload.roles.len());
-    for role in &payload.roles {
-        roles.push(Role::new(role.clone()).map_err(|error| format!("{error:?}"))?);
-    }
-
-    let identity = AgentIdentity::new(agent_id, roles).map_err(|error| format!("{error:?}"))?;
+/// Builds a tool request for an already-authenticated identity.
+fn build_request(
+    identity: &AgentIdentity,
+    tool: &str,
+    operation: &str,
+    arguments: &Value,
+) -> Result<ToolRequest, String> {
     let request_id = RequestId::new(request_id()).map_err(|error| format!("{error:?}"))?;
-    let tool = Tool::new(payload.tool.clone()).map_err(|error| format!("{error:?}"))?;
-    let operation = Operation::new(payload.operation.clone()).map_err(|error| format!("{error:?}"))?;
+    let tool = Tool::new(tool).map_err(|error| format!("{error:?}"))?;
+    let operation = Operation::new(operation).map_err(|error| format!("{error:?}"))?;
 
     Ok(ToolRequest::new(
         request_id,
         SystemTime::now(),
-        identity,
+        identity.clone(),
         tool,
         operation,
-        payload.arguments.clone(),
+        arguments.clone(),
     ))
 }
 
@@ -355,36 +426,31 @@ fn tools_call(state: &AppState, id: Value, params: &Value) -> Value {
         None => return rpc_error(id, -32602, "params.name must be '<tool>.<operation>'", None),
     };
 
-    let identity = params.get("identity").cloned().unwrap_or_else(|| json!({}));
-    let payload = AuthorizeRequest {
-        agent_id: identity
-            .get("agent_id")
-            .and_then(|value| value.as_str())
-            .unwrap_or("mcp-agent")
-            .to_owned(),
-        roles: identity
-            .get("roles")
-            .and_then(|value| value.as_array())
-            .map(|roles| {
-                roles
-                    .iter()
-                    .filter_map(|role| role.as_str().map(|role| role.to_owned()))
-                    .collect()
-            })
-            .unwrap_or_default(),
-        tool: tool.to_owned(),
-        operation: operation.to_owned(),
-        arguments: params.get("arguments").cloned().unwrap_or_else(|| json!({})),
-        approve: params.get("approve").and_then(|value| value.as_bool()).unwrap_or(false),
+    // Identity comes only from an authenticated token; a declared
+    // `params.identity` is ignored.
+    let token = params.get("token").and_then(|value| value.as_str()).unwrap_or("");
+    let identity = match authenticate(state, token, tool, operation) {
+        Ok(identity) => identity,
+        Err(reason) => {
+            return rpc_error(
+                id,
+                -32001,
+                "Authentication failed: the request was refused.",
+                Some(json!({ "effect": "unauthenticated", "reason": reason })),
+            );
+        }
     };
 
-    let request = match build_request(&payload) {
+    let arguments = params.get("arguments").cloned().unwrap_or_else(|| json!({}));
+    let approved = params.get("approve").and_then(|value| value.as_bool()).unwrap_or(false);
+
+    let request = match build_request(&identity, tool, operation, &arguments) {
         Ok(request) => request,
         Err(message) => return rpc_error(id, -32602, &message, None),
     };
 
     let approve = |_: &ToolRequest, _: &Decision| {
-        if payload.approve {
+        if approved {
             ApprovalResponse::Approved
         } else {
             ApprovalResponse::Rejected

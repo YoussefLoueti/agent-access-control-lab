@@ -227,7 +227,7 @@ link(stageNodes[3], journal, 0x58a6ff, true);
 // --- v0.5 layer (missing) ---
 const v5group = [];
 const v5items = [
-  { t:'Identité authentifiée', d:"Aujourd'hui les rôles sont DÉCLARÉS dans la requête. v0.5 : vérifier l'identité (jeton/mTLS) avant de la croire." },
+  { t:'Identité authentifiée ✓', d:"FAIT. L'agent présente un jeton ; le magasin de credentials (credentials.json) fournit son identité et ses rôles. Les rôles déclarés dans la requête sont ignorés, et chaque jeton refusé est audité." },
   { t:'Délégation user→agent', d:"Un agent agit au nom d'un humain précis, avec une chaîne de délégation vérifiable." },
   { t:'Permissions expirables', d:"Des accès limités à une tâche et dans le temps, au lieu de rôles permanents." },
   { t:'Révocation', d:"Couper un accès délégué immédiatement, et propager la révocation." },

@@ -89,6 +89,28 @@ fn appends_multiple_records_without_overwriting() {
 }
 
 #[test]
+fn records_failed_authentication_on_a_single_line() {
+    let path = temporary_file("auth-failure");
+    let logger = AuditLogger::new(&path);
+
+    // A hostile caller tries to break the JSONL framing with a newline.
+    logger
+        .append_auth_failure("database\n{\"forged\":true}", "read", "unknown_token")
+        .unwrap();
+
+    let contents = fs::read_to_string(&path).unwrap();
+    assert_eq!(contents.lines().count(), 1);
+
+    let parsed: serde_json::Value = serde_json::from_str(contents.trim()).unwrap();
+    assert_eq!(parsed["record_type"], "authentication");
+    assert_eq!(parsed["authentication"]["status"], "failure");
+    assert_eq!(parsed["authentication"]["reason"], "unknown_token");
+    assert_eq!(parsed["tool"], "database\n{\"forged\":true}");
+
+    fs::remove_file(path).unwrap();
+}
+
+#[test]
 fn creates_parent_directory_if_it_does_not_exist() {
     let directory = std::env::temp_dir()
         .join(format!(

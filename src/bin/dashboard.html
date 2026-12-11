@@ -5,16 +5,17 @@
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>Agent Access Control — Dashboard</title>
     <style>
+      /* Same tokens as the 3D console (Linear-derived dark system). */
       :root {
-        --bg: #0d1117;
-        --panel: #161b22;
-        --border: #30363d;
-        --text: #e6edf3;
-        --muted: #8b949e;
-        --allow: #2ea043;
-        --deny: #f85149;
-        --approval: #d29922;
-        --accent: #388bfd;
+        --bg: #010102;
+        --panel: #0f1011;
+        --border: #23252a;
+        --text: #f7f8f8;
+        --muted: #8a8f98;
+        --allow: #27a644;
+        --deny: #e5484d;
+        --approval: #d6a03a;
+        --accent: #5e6ad2;
       }
       * { box-sizing: border-box; }
       body {
@@ -95,6 +96,7 @@
       .badge.deny { background: rgba(248,81,73,.18); color: var(--deny); }
       .badge.require_approval { background: rgba(210,153,34,.18); color: var(--approval); }
       .badge.error { background: rgba(139,148,158,.18); color: var(--muted); }
+      .badge.unauthenticated { background: rgba(229,72,77,.18); color: var(--deny); }
       .kv { margin-top: 10px; font-size: 13px; }
       .kv span { color: var(--muted); }
       pre {
@@ -150,13 +152,11 @@
           <button data-preset="delete">analyst · delete</button>
           <button data-preset="admin">admin · delete</button>
           <button data-preset="unknown">unknown tool</button>
+          <button data-preset="forged">forged token</button>
         </div>
 
-        <label>Agent ID</label>
-        <input id="agent_id" type="text" value="demo-agent" />
-
-        <label>Roles (comma-separated)</label>
-        <input id="roles" type="text" value="analyst" />
+        <label>Bearer token (identity and roles come from the credential store)</label>
+        <input id="token" type="password" autocomplete="off" value="tok-analyst" />
 
         <label>Tool</label>
         <input id="tool" type="text" value="database" />
@@ -205,10 +205,11 @@
 
     <script>
       const presets = {
-        read:    { roles: "analyst", tool: "database", operation: "read", args: '{ "table": "alerts" }' },
-        delete:  { roles: "analyst", tool: "database", operation: "delete", args: '{ "table": "alerts" }' },
-        admin:   { roles: "administrator", tool: "database", operation: "delete", args: '{ "table": "alerts" }' },
-        unknown: { roles: "analyst", tool: "payments", operation: "transfer", args: "{}" },
+        read:    { token: "tok-analyst", tool: "database", operation: "read", args: '{ "table": "alerts" }' },
+        delete:  { token: "tok-analyst", tool: "database", operation: "delete", args: '{ "table": "alerts" }' },
+        admin:   { token: "tok-admin", tool: "database", operation: "delete", args: '{ "table": "alerts" }' },
+        unknown: { token: "tok-analyst", tool: "payments", operation: "transfer", args: "{}" },
+        forged:  { token: "tok-forged-123", tool: "database", operation: "read", args: '{ "table": "alerts" }' },
       };
 
       const $ = (id) => document.getElementById(id);
@@ -216,7 +217,7 @@
       for (const btn of document.querySelectorAll(".presets button")) {
         btn.addEventListener("click", () => {
           const p = presets[btn.dataset.preset];
-          $("roles").value = p.roles;
+          $("token").value = p.token;
           $("tool").value = p.tool;
           $("operation").value = p.operation;
           $("arguments").value = p.args;
@@ -235,8 +236,7 @@
         }
 
         const body = {
-          agent_id: $("agent_id").value,
-          roles: $("roles").value.split(",").map((r) => r.trim()).filter(Boolean),
+          token: $("token").value,
           tool: $("tool").value,
           operation: $("operation").value,
           arguments: args,
@@ -291,6 +291,10 @@
         const audit = S("Audit", "pass", "recorded");
         const skip = (name) => S(name, "skip", "—");
 
+        if (d.effect === "unauthenticated") {
+          return [S("Request", "stop", "unauthenticated"), skip("Registry"), skip("Policy"), skip("Audit"), skip("Approval"), skip("Execution")];
+        }
+
         if (d.effect === "error") {
           return [S("Request", "stop", "invalid"), skip("Registry"), skip("Policy"), skip("Audit"), skip("Approval"), skip("Execution")];
         }
@@ -329,8 +333,10 @@
           const last =
             type === "execution"
               ? (r.execution && r.execution.status) || ""
-              : (r.decision && r.decision.effect) || "";
-          const cls = type === "execution" ? "" : "effect-" + last;
+              : type === "authentication"
+                ? "refused · " + ((r.authentication && r.authentication.reason) || "")
+                : (r.decision && r.decision.effect) || "";
+          const cls = type === "execution" ? "" : type === "authentication" ? "effect-deny" : "effect-" + last;
           tr.innerHTML =
             '<td class="mono">' + esc(r.request_id) + "</td>" +
             "<td>" + esc(type) + "</td>" +

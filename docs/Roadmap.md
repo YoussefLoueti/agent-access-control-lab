@@ -39,7 +39,7 @@
   - [x] Define failure behavior for audit and policy-loading errors (fail-closed)
 
 - [ ] **v0.5 — Identity, Delegation, and Production-Oriented Controls**
-  - [ ] Authenticated identity integration
+  - [x] Authenticated identity integration (bearer token → credential store; roles never taken from the request; failed authentication audited)
   - [ ] Human user identity model
   - [ ] User-to-agent delegation model
   - [ ] Task-scoped and expiring permissions

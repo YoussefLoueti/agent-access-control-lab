@@ -3,156 +3,272 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Agent Access Control — Dashboard 3D</title>
+<title>Agent Access Control — Console</title>
 <style>
+  /* Design tokens — adapted from the Linear DESIGN.md (dark canvas, surface
+     ladder, hairlines, one lavender accent). Semantic colours are kept, muted,
+     because allow / deny / approval carry meaning in a security console. */
   :root{
-    --bg:#0a0e14; --panel:rgba(18,23,31,.92); --line:#2a3240; --fg:#e6edf3; --muted:#9aa7b4;
-    --accent:#58a6ff; --allow:#3fb950; --deny:#f85149; --appr:#d29922; --v5:#a371f7;
-    --sans:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
-    --mono:ui-monospace,Consolas,"Liberation Mono",monospace;
+    --canvas:#010102; --s1:#0f1011; --s2:#141516; --s3:#18191a; --s4:#191a1b;
+    --hair:#23252a; --hair2:#34343a; --hair3:#3e3e44;
+    --ink:#f7f8f8; --ink2:#d0d6e0; --ink3:#8a8f98; --ink4:#62666d;
+    --primary:#5e6ad2; --primary-h:#828fff;
+    --ok:#27a644; --bad:#e5484d; --warn:#d6a03a;
+    --r-sm:6px; --r-md:8px; --r-lg:12px; --r-xl:16px;
+    --sans:"SF Pro Display",-apple-system,BlinkMacSystemFont,"Segoe UI Variable","Segoe UI",Inter,Roboto,sans-serif;
+    --mono:"SF Mono",ui-monospace,"Cascadia Code",Consolas,monospace;
   }
   *{box-sizing:border-box}
-  html,body{margin:0;height:100%;background:var(--bg);color:var(--fg);font-family:var(--sans);overflow:hidden}
+  html,body{margin:0;height:100%;background:var(--canvas);color:var(--ink);font-family:var(--sans);
+    font-size:14px;line-height:1.5;-webkit-font-smoothing:antialiased;overflow:hidden}
   #app{position:fixed;inset:0}
   canvas{display:block}
-  a{color:var(--accent)}
+  a{color:var(--ink2);text-decoration:none} a:hover{color:var(--ink)}
+  button{font-family:inherit}
+  :focus-visible{outline:2px solid var(--primary);outline-offset:2px}
 
-  .lbl{font-size:12px;font-weight:600;color:var(--fg);background:rgba(10,14,20,.82);
-    border:1px solid var(--line);border-radius:7px;padding:4px 9px;white-space:nowrap;
-    pointer-events:none;transform:translate(-50%,-50%);text-shadow:0 1px 2px #000}
-  .lbl .s{display:block;font-weight:400;font-size:10px;color:var(--muted);font-family:var(--mono)}
+  /* ---------- top nav ---------- */
+  nav{position:absolute;top:0;left:0;right:0;height:56px;z-index:10;display:flex;align-items:center;gap:16px;
+    padding:0 20px;background:rgba(1,1,2,.72);border-bottom:1px solid var(--hair);backdrop-filter:blur(12px)}
+  .brand{display:flex;align-items:center;gap:10px;font-weight:600;letter-spacing:-.2px}
+  .mark{width:22px;height:22px;border-radius:6px;background:linear-gradient(135deg,var(--primary),#2b2f6b);
+    display:grid;place-items:center;box-shadow:0 0 0 1px rgba(255,255,255,.08) inset}
+  .mark svg{width:13px;height:13px}
+  .brand small{font-weight:400;color:var(--ink3);font-size:13px}
+  .spacer{flex:1}
+  .pill{display:inline-flex;align-items:center;gap:6px;padding:2px 9px;border-radius:999px;background:var(--s2);
+    border:1px solid var(--hair);color:var(--ink2);font-size:12px}
+  .dot{width:6px;height:6px;border-radius:50%;background:var(--ink4)}
+  .dot.on{background:var(--ok);box-shadow:0 0 0 3px rgba(39,166,68,.18)}
+  .dot.off{background:var(--bad)}
+  nav a{font-size:13px}
 
-  header{position:absolute;top:0;left:0;right:0;padding:14px 20px;z-index:5;pointer-events:none;
-    background:linear-gradient(180deg,rgba(10,14,20,.92),transparent)}
-  header h1{margin:0;font-size:17px}
-  header p{margin:3px 0 0;font-size:12px;color:var(--muted)}
-  header a{pointer-events:auto}
+  /* ---------- panels ---------- */
+  .col{position:absolute;top:72px;z-index:6;display:flex;flex-direction:column;gap:12px;max-height:calc(100vh - 88px);overflow:auto;padding-bottom:4px}
+  #left{left:16px;width:316px} #right{right:16px;width:300px}
+  .col::-webkit-scrollbar{width:6px} .col::-webkit-scrollbar-thumb{background:var(--hair2);border-radius:3px}
+  .card{background:rgba(15,16,17,.86);border:1px solid var(--hair);border-radius:var(--r-lg);padding:16px;backdrop-filter:blur(10px)}
+  .eyebrow{font-size:12px;font-weight:500;letter-spacing:.4px;color:var(--ink3);text-transform:uppercase;margin:0 0 12px;
+    display:flex;align-items:center;justify-content:space-between}
+  .eyebrow .n{font-family:var(--mono);text-transform:none;letter-spacing:0;color:var(--ink4)}
 
-  .card{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:14px 16px;backdrop-filter:blur(6px)}
-  .card h2{margin:0 0 10px;font-size:12px;color:var(--muted);text-transform:uppercase;letter-spacing:.05em}
+  /* segmented control */
+  .seg{display:grid;grid-template-columns:1fr 1fr;gap:4px;padding:4px;background:var(--canvas);border:1px solid var(--hair);border-radius:var(--r-md)}
+  .seg button{border:0;background:transparent;color:var(--ink3);padding:7px 8px;border-radius:var(--r-sm);font-size:12.5px;cursor:pointer;
+    display:flex;align-items:center;justify-content:center;gap:6px}
+  .seg button:hover{color:var(--ink)}
+  .seg button.on{background:var(--s3);color:var(--ink);box-shadow:0 0 0 1px var(--hair2) inset}
+  .seg i{width:6px;height:6px;border-radius:50%;display:inline-block}
 
-  /* left control column */
-  #left{position:absolute;top:64px;left:16px;z-index:6;width:300px;display:flex;flex-direction:column;gap:14px;max-height:calc(100vh - 160px);overflow:auto}
-  label{display:block;font-size:11px;color:var(--muted);margin:9px 0 3px}
-  input[type=text],textarea{width:100%;background:#0d1117;border:1px solid var(--line);border-radius:6px;
-    color:var(--fg);padding:7px 9px;font-size:12px;font-family:var(--mono)}
-  textarea{resize:vertical;min-height:46px}
-  .presets{display:flex;flex-wrap:wrap;gap:6px}
-  .presets button{cursor:pointer;border:1px solid var(--line);background:#1c2330;color:var(--fg);border-radius:6px;padding:5px 9px;font-size:11px}
-  .presets button:hover{border-color:var(--accent)}
-  .rowck{display:flex;align-items:center;gap:8px;margin-top:10px}
-  .send{width:100%;margin-top:12px;padding:9px;font-size:13px;font-weight:600;color:#fff;background:var(--accent);border:1px solid var(--accent);border-radius:8px;cursor:pointer}
-  .send:hover{filter:brightness(1.08)}
+  .scen{display:flex;flex-wrap:wrap;gap:6px;margin-top:10px}
+  .chip{border:1px solid var(--hair);background:var(--s1);color:var(--ink2);border-radius:999px;padding:4px 10px;font-size:12px;cursor:pointer}
+  .chip:hover{border-color:var(--hair3);color:var(--ink)}
 
-  /* right column */
-  #right{position:absolute;top:64px;right:16px;z-index:6;width:290px;display:flex;flex-direction:column;gap:14px;max-height:calc(100vh - 90px);overflow:auto}
-  .metrics{display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px}
-  .metric{background:#0d1117;border:1px solid var(--line);border-radius:8px;padding:8px}
-  .metric .v{font-size:20px;font-weight:700}
-  .metric .k{font-size:10px;color:var(--muted);text-transform:uppercase;letter-spacing:.03em}
-  .metric.allow .v{color:var(--allow)} .metric.deny .v{color:var(--deny)} .metric.appr .v{color:var(--appr)}
+  label.f{display:block;font-size:12px;color:var(--ink3);margin:12px 0 5px}
+  .in{width:100%;background:var(--s1);border:1px solid var(--hair);border-radius:var(--r-md);color:var(--ink);
+    padding:8px 11px;font-size:13px;font-family:var(--mono);transition:border-color .12s}
+  .in:hover{border-color:var(--hair2)} .in:focus{outline:none;border-color:var(--primary);box-shadow:0 0 0 3px rgba(94,106,210,.22)}
+  textarea.in{resize:vertical;min-height:52px}
+  .row2{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+  .tokwrap{position:relative} .tokwrap .in{padding-right:58px}
+  .eye{position:absolute;right:6px;top:50%;transform:translateY(-50%);border:0;background:var(--s3);color:var(--ink3);
+    font-size:11px;padding:3px 7px;border-radius:5px;cursor:pointer}
+  .eye:hover{color:var(--ink)}
 
-  .badge{display:inline-block;padding:3px 10px;border-radius:999px;font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.03em}
-  .badge.allow{background:rgba(63,185,80,.18);color:var(--allow)}
-  .badge.deny{background:rgba(248,81,73,.18);color:var(--deny)}
-  .badge.require_approval{background:rgba(210,153,34,.18);color:var(--appr)}
-  .badge.error{background:rgba(154,167,180,.18);color:var(--muted)}
-  .kv{margin-top:8px;font-size:12px} .kv b{color:var(--muted);font-weight:400}
-  pre{background:#0d1117;border:1px solid var(--line);border-radius:6px;padding:9px;overflow:auto;font-size:11px;margin:9px 0 0;max-height:150px}
+  .switch{display:flex;align-items:center;justify-content:space-between;margin-top:14px;font-size:13px;color:var(--ink2);cursor:pointer;user-select:none}
+  .switch input{appearance:none;width:32px;height:18px;border-radius:999px;background:var(--hair2);position:relative;cursor:pointer;transition:background .15s;margin:0}
+  .switch input::after{content:"";position:absolute;top:2px;left:2px;width:14px;height:14px;border-radius:50%;background:var(--ink);transition:transform .15s}
+  .switch input:checked{background:var(--primary)} .switch input:checked::after{transform:translateX(14px)}
 
-  .rules{font-size:11px;font-family:var(--mono)}
-  .rules .r{display:flex;justify-content:space-between;gap:8px;padding:4px 0;border-bottom:1px solid var(--line)}
-  .rules .r:last-child{border-bottom:none}
-  .tagd{color:var(--allow)} .tagd.deny{color:var(--deny)} .tagd.require_approval{color:var(--appr)}
+  .btn{width:100%;margin-top:14px;padding:9px 14px;border-radius:var(--r-md);border:1px solid transparent;font-size:14px;font-weight:500;cursor:pointer;
+    background:var(--primary);color:#fff;display:flex;align-items:center;justify-content:center;gap:8px;transition:background .12s}
+  .btn:hover{background:var(--primary-h)} .btn:disabled{opacity:.6;cursor:wait}
+  .kbd{font-family:var(--mono);font-size:11px;padding:1px 5px;border-radius:4px;background:rgba(255,255,255,.16)}
 
-  /* bottom audit feed */
-  #feed{position:absolute;bottom:16px;left:16px;z-index:6;width:300px;max-height:230px;overflow:auto}
-  #feed .hd{display:flex;align-items:center;justify-content:space-between}
-  #feed .auto{font-size:10px;color:var(--muted);display:flex;align-items:center;gap:5px;cursor:pointer}
-  .log{font-size:11px;font-family:var(--mono);line-height:1.7}
-  .log .e{display:flex;gap:7px;border-bottom:1px solid var(--line);padding:3px 0}
-  .log .e:last-child{border-bottom:none}
-  .log .t{color:var(--muted)}
-  .log .a{color:var(--allow)} .log .d{color:var(--deny)} .log .p{color:var(--appr)} .log .x{color:var(--muted)}
+  /* identity */
+  .ident{display:flex;align-items:center;gap:12px}
+  .avatar{width:36px;height:36px;border-radius:10px;display:grid;place-items:center;font-weight:600;font-size:14px;
+    background:var(--s3);border:1px solid var(--hair2);color:var(--ink2);flex:none}
+  .avatar.ok{background:rgba(39,166,68,.12);border-color:rgba(39,166,68,.4);color:var(--ok)}
+  .avatar.bad{background:rgba(229,72,77,.12);border-color:rgba(229,72,77,.4);color:var(--bad)}
+  .ident .who{font-weight:500} .ident .sub{font-size:12px;color:var(--ink3);font-family:var(--mono)}
+  .roles{display:flex;gap:5px;flex-wrap:wrap;margin-top:10px}
+  .role{font-family:var(--mono);font-size:11.5px;padding:2px 8px;border-radius:999px;background:var(--s2);border:1px solid var(--hair);color:var(--ink2)}
+  .note{font-size:12px;color:var(--ink3);margin-top:10px;line-height:1.5}
 
-  #controls{position:absolute;bottom:16px;left:50%;transform:translateX(-50%);z-index:6;display:flex;gap:8px}
-  #controls button{font-size:12px;color:var(--fg);background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:7px 12px;cursor:pointer}
-  #controls button:hover{border-color:var(--accent)}
+  /* metrics */
+  .grid3{display:grid;grid-template-columns:repeat(3,1fr);gap:1px;background:var(--hair);border:1px solid var(--hair);border-radius:var(--r-md);overflow:hidden}
+  .m{background:var(--s1);padding:10px 11px}
+  .m .v{font-size:22px;font-weight:600;letter-spacing:-.6px;font-variant-numeric:tabular-nums}
+  .m .k{font-size:11px;color:var(--ink3)}
+  .m.ok .v{color:var(--ok)} .m.bad .v{color:var(--bad)} .m.warn .v{color:var(--warn)} .m.pri .v{color:var(--primary-h)}
+  .bar{display:flex;height:4px;border-radius:2px;overflow:hidden;margin-top:12px;background:var(--s3)}
+  .bar span{display:block;height:100%;transition:width .4s}
 
-  #err{position:absolute;inset:0;display:none;place-items:center;z-index:9;padding:40px;text-align:center}
-  #err div{max-width:520px;background:var(--panel);border:1px solid var(--deny);border-radius:12px;padding:24px;font-size:14px}
-  .scroll::-webkit-scrollbar{width:7px} .scroll::-webkit-scrollbar-thumb{background:#2a3240;border-radius:4px}
+  /* decision */
+  .badge{display:inline-flex;align-items:center;gap:6px;padding:3px 10px;border-radius:999px;font-size:12px;font-weight:500;
+    background:var(--s2);border:1px solid var(--hair);color:var(--ink2)}
+  .badge::before{content:"";width:6px;height:6px;border-radius:50%;background:currentColor}
+  .badge.allow{color:var(--ok);border-color:rgba(39,166,68,.35);background:rgba(39,166,68,.08)}
+  .badge.deny,.badge.unauthenticated{color:var(--bad);border-color:rgba(229,72,77,.35);background:rgba(229,72,77,.08)}
+  .badge.require_approval{color:var(--warn);border-color:rgba(214,160,58,.35);background:rgba(214,160,58,.08)}
+  .kv{display:grid;grid-template-columns:76px 1fr;gap:4px 10px;margin-top:12px;font-size:12.5px}
+  .kv dt{color:var(--ink3)} .kv dd{margin:0;color:var(--ink2);word-break:break-word}
+  .kv dd.mono{font-family:var(--mono);font-size:12px}
+  pre{background:var(--canvas);border:1px solid var(--hair);border-radius:var(--r-md);padding:10px;overflow:auto;font-family:var(--mono);
+    font-size:11.5px;color:var(--ink2);margin:12px 0 0;max-height:170px}
+  .empty{font-size:12.5px;color:var(--ink4)}
+
+  /* policy */
+  .rule{display:grid;grid-template-columns:1fr auto;gap:8px;align-items:center;padding:7px 0;border-bottom:1px solid var(--hair);font-size:12.5px}
+  .rule:last-child{border-bottom:0}
+  .rule .id{font-family:var(--mono);font-size:11px;color:var(--ink4)}
+  .eff{font-family:var(--mono);font-size:11px;padding:1px 7px;border-radius:999px;border:1px solid var(--hair)}
+  .eff.allow{color:var(--ok)} .eff.deny{color:var(--bad)} .eff.require_approval{color:var(--warn)}
+
+  /* feed */
+  #feed{position:absolute;left:16px;bottom:16px;width:316px;z-index:6}
+  #left{max-height:calc(100vh - 88px - 236px)}
+  .feed{max-height:168px;overflow:auto;font-family:var(--mono);font-size:11.5px}
+  .ev{display:grid;grid-template-columns:54px 1fr auto;gap:8px;padding:5px 0;border-bottom:1px solid var(--hair);align-items:center}
+  .ev:last-child{border-bottom:0}
+  .ev .t{color:var(--ink4)} .ev .w{color:var(--ink2);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .ev .s{font-size:11px} .s.ok{color:var(--ok)} .s.bad{color:var(--bad)} .s.warn{color:var(--warn)} .s.mut{color:var(--ink3)}
+  .ev.new{animation:flash 1.2s ease-out}
+  @keyframes flash{from{background:rgba(94,106,210,.18)}to{background:transparent}}
+
+  /* 3d labels */
+  .lbl{font-family:var(--sans);font-size:12px;font-weight:500;color:var(--ink);background:rgba(15,16,17,.88);border:1px solid var(--hair2);
+    border-radius:7px;padding:4px 9px;white-space:nowrap;pointer-events:none;transform:translate(-50%,-50%);letter-spacing:-.1px}
+  .lbl .s{display:block;font-weight:400;font-size:10.5px;color:var(--ink3);font-family:var(--mono)}
+  .lbl.title{background:transparent;border:0;font-size:11px;color:var(--ink3);letter-spacing:.5px;text-transform:uppercase}
+  .lbl.title .s{text-transform:none;letter-spacing:0}
+
+  /* camera controls */
+  #cam{position:absolute;bottom:16px;left:50%;transform:translateX(-50%);z-index:6;display:flex;gap:4px;padding:4px;
+    background:rgba(15,16,17,.86);border:1px solid var(--hair);border-radius:var(--r-md);backdrop-filter:blur(10px)}
+  #cam button{border:0;background:transparent;color:var(--ink3);font-size:12.5px;padding:6px 11px;border-radius:var(--r-sm);cursor:pointer}
+  #cam button:hover{color:var(--ink);background:var(--s3)}
+
+  #toast{position:absolute;left:50%;top:72px;transform:translateX(-50%) translateY(-8px);z-index:12;opacity:0;pointer-events:none;
+    background:var(--s3);border:1px solid var(--hair2);border-radius:var(--r-md);padding:8px 14px;font-size:13px;transition:all .2s}
+  #toast.show{opacity:1;transform:translateX(-50%)}
+
+  #err{position:absolute;inset:0;display:none;place-items:center;z-index:20;padding:40px;background:rgba(1,1,2,.6)}
+  #err div{max-width:480px;background:var(--s1);border:1px solid var(--hair2);border-radius:var(--r-lg);padding:24px;font-size:14px;color:var(--ink2)}
+  #err a{color:var(--primary-h)}
+
+  @media (max-width:1100px){ #right{display:none} }
+  @media (prefers-reduced-motion:reduce){ *{transition:none!important;animation:none!important} }
 </style>
 </head>
 <body>
 <div id="app"></div>
 
-<header>
-  <h1>Agent Access Control — Dashboard 3D</h1>
-  <p>Envoie une requête, regarde-la traverser la couche de sécurité en direct. · <a href="/classic">vue classique</a></p>
-</header>
+<nav>
+  <div class="brand">
+    <div class="mark"><svg viewBox="0 0 16 16" fill="none"><path d="M8 1.5 2.5 4v4c0 3.2 2.3 5.6 5.5 6.5 3.2-.9 5.5-3.3 5.5-6.5V4L8 1.5Z" stroke="#fff" stroke-width="1.5" stroke-linejoin="round"/></svg></div>
+    Agent Access Control <small>/ console</small>
+  </div>
+  <div class="spacer"></div>
+  <span class="pill" id="srv"><span class="dot" id="srvDot"></span><span id="srvTxt">connexion…</span></span>
+  <span class="pill" id="pol">policy —</span>
+  <a href="/classic">Vue classique</a>
+</nav>
 
-<div id="left" class="scroll">
+<!-- ================= LEFT ================= -->
+<div id="left" class="col">
   <section class="card">
-    <h2>Requête d'outil</h2>
-    <div class="presets">
-      <button data-p="read">analyst · read</button>
-      <button data-p="delete">analyst · delete</button>
-      <button data-p="admin">admin · delete</button>
-      <button data-p="unknown">outil inconnu</button>
+    <div class="eyebrow">Requête d'outil <span class="n">POST /authorize</span></div>
+
+    <div class="seg" id="agents">
+      <button data-a="analyst" class="on"><i style="background:var(--ok)"></i>Analyste</button>
+      <button data-a="admin"><i style="background:var(--primary-h)"></i>Admin</button>
+      <button data-a="forged"><i style="background:var(--bad)"></i>Jeton forgé</button>
+      <button data-a="none"><i style="background:var(--ink4)"></i>Sans jeton</button>
     </div>
-    <label>Agent ID</label><input id="agent_id" type="text" value="demo-agent">
-    <label>Rôles (séparés par des virgules)</label><input id="roles" type="text" value="analyst">
-    <label>Outil</label><input id="tool" type="text" value="database">
-    <label>Opération</label><input id="operation" type="text" value="read">
-    <label>Arguments (JSON)</label><textarea id="arguments">{ "table": "alerts" }</textarea>
-    <div class="rowck"><input id="approve" type="checkbox"><label for="approve" style="margin:0">Approuver si approbation requise</label></div>
-    <button class="send" id="send">▶ Envoyer la requête</button>
+
+    <label class="f" for="token">Jeton (bearer token)</label>
+    <div class="tokwrap">
+      <input class="in" id="token" type="password" autocomplete="off" spellcheck="false" value="tok-analyst">
+      <button class="eye" id="eye" type="button" aria-label="Afficher le jeton">voir</button>
+    </div>
+
+    <div class="row2">
+      <div><label class="f" for="tool">Outil</label><input class="in" id="tool" value="database"></div>
+      <div><label class="f" for="operation">Opération</label><input class="in" id="operation" value="read"></div>
+    </div>
+    <label class="f" for="arguments">Arguments (JSON)</label>
+    <textarea class="in" id="arguments">{ "table": "alerts" }</textarea>
+
+    <label class="switch">Approuver si une approbation est requise <input id="approve" type="checkbox"></label>
+
+    <button class="btn" id="send">Envoyer la requête <span class="kbd">Ctrl ↵</span></button>
+
+    <div class="scen">
+      <button class="chip" data-s="read">lire alerts</button>
+      <button class="chip" data-s="delete">supprimer alerts</button>
+      <button class="chip" data-s="unknown">outil inconnu</button>
+    </div>
   </section>
 
   <section class="card">
-    <h2>Politique en vigueur</h2>
-    <div class="rules" id="rules"><span style="color:var(--muted)">chargement…</span></div>
+    <div class="eyebrow">Politique en vigueur <span class="n" id="polRev"></span></div>
+    <div id="rules" class="empty">chargement…</div>
   </section>
 </div>
 
-<div id="right" class="scroll">
-  <section class="card">
-    <h2>Statistiques</h2>
-    <div class="metrics">
-      <div class="metric"><div class="v" id="m_total">0</div><div class="k">requêtes</div></div>
-      <div class="metric allow"><div class="v" id="m_allow">0</div><div class="k">allow</div></div>
-      <div class="metric deny"><div class="v" id="m_deny">0</div><div class="k">deny</div></div>
-      <div class="metric appr"><div class="v" id="m_appr">0</div><div class="k">approval</div></div>
-      <div class="metric allow"><div class="v" id="m_ok">0</div><div class="k">exéc. ok</div></div>
-      <div class="metric deny"><div class="v" id="m_fail">0</div><div class="k">exéc. ko</div></div>
-    </div>
-  </section>
-
-  <section class="card" id="decision" style="display:none">
-    <h2>Décision</h2>
-    <span class="badge" id="badge"></span>
-    <div class="kv"><b>raison :</b> <span id="reason"></span></div>
-    <div class="kv"><b>règle :</b> <span id="rule" class="mono"></span></div>
-    <div class="kv"><b>exécuté :</b> <span id="executed"></span></div>
-    <pre id="output" style="display:none"></pre>
-  </section>
-</div>
-
-<section class="card" id="feed" class="scroll">
-  <div class="hd"><h2 style="margin:0">Journal d'audit</h2>
-    <label class="auto"><input id="auto" type="checkbox" checked> auto</label></div>
-  <div class="log" id="log" style="margin-top:8px"><span style="color:var(--muted)">aucun enregistrement</span></div>
+<section class="card" id="feed">
+  <div class="eyebrow">Journal d'audit
+    <label class="switch" style="margin:0;gap:8px;font-size:11px;text-transform:none;letter-spacing:0">live <input id="auto" type="checkbox" checked></label>
+  </div>
+  <div class="feed" id="log"><span class="empty">aucun enregistrement</span></div>
 </section>
 
-<div id="controls">
-  <button id="btnReset">Recentrer la caméra</button>
+<!-- ================= RIGHT ================= -->
+<div id="right" class="col">
+  <section class="card">
+    <div class="eyebrow">Identité</div>
+    <div class="ident">
+      <div class="avatar" id="av">?</div>
+      <div><div class="who" id="who">Aucune requête</div><div class="sub" id="whoSub">en attente</div></div>
+    </div>
+    <div class="roles" id="roles"></div>
+    <div class="note" id="identNote">Les rôles viennent du magasin de credentials, jamais de la requête.</div>
+  </section>
+
+  <section class="card">
+    <div class="eyebrow">Décision</div>
+    <div id="dec" class="empty">Envoie une requête pour voir la décision.</div>
+  </section>
+
+  <section class="card">
+    <div class="eyebrow">Statistiques <span class="n">audit</span></div>
+    <div class="grid3">
+      <div class="m pri"><div class="v" id="m_total">0</div><div class="k">requêtes</div></div>
+      <div class="m ok"><div class="v" id="m_allow">0</div><div class="k">allow</div></div>
+      <div class="m bad"><div class="v" id="m_deny">0</div><div class="k">deny</div></div>
+      <div class="m warn"><div class="v" id="m_appr">0</div><div class="k">approbation</div></div>
+      <div class="m bad"><div class="v" id="m_auth">0</div><div class="k">auth refusée</div></div>
+      <div class="m ok"><div class="v" id="m_ok">0</div><div class="k">exéc. ok</div></div>
+    </div>
+    <div class="bar" id="bar"></div>
+  </section>
 </div>
 
+<div id="cam">
+  <button id="replay">↻ Rejouer</button>
+  <button data-v="front">Face</button>
+  <button data-v="top">Dessus</button>
+  <button data-v="side">Côté</button>
+</div>
+<div id="toast"></div>
+
 <div id="err"><div>
-  <strong>La scène 3D n'a pas pu charger Three.js.</strong><br><br>
-  Cette page charge Three.js depuis un CDN (connexion internet requise). L'aperçu intégré peut bloquer le CDN :
-  ouvre <span class="mono">http://127.0.0.1:3002</span> dans Chrome/Edge, ou utilise la <a href="/classic">vue classique</a> (sans CDN).
+  <strong style="color:var(--ink)">La scène 3D n'a pas pu charger Three.js.</strong><br><br>
+  Three.js est chargé depuis un CDN : il faut une connexion internet. Ouvre
+  <span style="font-family:var(--mono)">http://127.0.0.1:3002</span> dans Chrome ou Edge, ou utilise la
+  <a href="/classic">vue classique</a> (sans CDN).
 </div></div>
 
 <script type="importmap">
@@ -167,285 +283,414 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { CSS2DRenderer, CSS2DObject } from 'three/addons/renderers/CSS2DRenderer.js';
 
-const COL = { accent:0x58a6ff, allow:0x3fb950, deny:0xf85149, appr:0xd29922, dim:0x3b4a5c, base:0x19222f };
+const C = { primary:0x5e6ad2, primaryH:0x828fff, ok:0x27a644, bad:0xe5484d, warn:0xd6a03a,
+            hair:0x23252a, hair2:0x34343a, s1:0x0f1011, s2:0x141516, s3:0x18191a, mute:0x62666d };
 const $ = id => document.getElementById(id);
+const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 
-// ---- scene ----
+/* ============ scene ============ */
 const app = $('app');
 const scene = new THREE.Scene();
-scene.fog = new THREE.Fog(0x0a0e14, 42, 100);
-const camera = new THREE.PerspectiveCamera(55, innerWidth/innerHeight, 0.1, 1000);
-const HOME = new THREE.Vector3(2.5, 9, 33);
-camera.position.copy(HOME);
+scene.fog = new THREE.Fog(0x010102, 40, 95);
+const camera = new THREE.PerspectiveCamera(50, innerWidth/innerHeight, 0.1, 1000);
+const VIEWS = {
+  front:{ pos:new THREE.Vector3(0, 8, 40),  target:new THREE.Vector3(0, -.5, 0) },
+  top:  { pos:new THREE.Vector3(0, 42, 6),  target:new THREE.Vector3(0, 0, 0) },
+  side: { pos:new THREE.Vector3(-34, 12, 24), target:new THREE.Vector3(0, 0, 0) },
+};
+
+// Centre the scene in the free space between the side panels (not behind
+// them), and back the camera off until the whole pipeline fits that space.
+const SCENE_HALF_WIDTH = 19.5;
+function fitLayout(){
+  const W = innerWidth, H = innerHeight;
+  const left = $('left').getBoundingClientRect().right || 0;
+  const rightEl = $('right');
+  const right = getComputedStyle(rightEl).display === 'none' ? W : rightEl.getBoundingClientRect().left;
+  const free = Math.max(240, right - left);
+  const dx = (left + right) / 2 - W / 2;
+  camera.aspect = W / H;
+  camera.setViewOffset(W, H, -dx, 0, W, H);
+  camera.updateProjectionMatrix();
+  const tanHalf = Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)) * (W / H) * (free / W);
+  const dist = Math.max(30, SCENE_HALF_WIDTH / tanHalf);
+  VIEWS.front.pos.set(0, dist * .2, dist);
+  VIEWS.side.pos.set(-dist * .8, dist * .3, dist * .6);
+  VIEWS.top.pos.set(0, dist * 1.05, 6);
+  controls.maxDistance = dist * 2;
+}
 
 const renderer = new THREE.WebGLRenderer({ antialias:true, alpha:true });
-renderer.setSize(innerWidth, innerHeight); renderer.setPixelRatio(Math.min(devicePixelRatio,2));
+renderer.setSize(innerWidth, innerHeight); renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
 app.appendChild(renderer.domElement);
-
-const labelRenderer = new CSS2DRenderer();
-labelRenderer.setSize(innerWidth, innerHeight);
-labelRenderer.domElement.style.cssText = 'position:absolute;top:0;pointer-events:none';
-app.appendChild(labelRenderer.domElement);
+const labels = new CSS2DRenderer();
+labels.setSize(innerWidth, innerHeight);
+labels.domElement.style.cssText = 'position:absolute;top:0;pointer-events:none';
+app.appendChild(labels.domElement);
 
 const controls = new OrbitControls(camera, renderer.domElement);
-controls.enableDamping = true; controls.target.set(2.5, 0, 0);
+controls.enableDamping = true; controls.dampingFactor = .08; controls.minDistance = 12;
+fitLayout();
+camera.position.copy(VIEWS.front.pos); controls.target.copy(VIEWS.front.target);
 
-scene.add(new THREE.AmbientLight(0xffffff, 0.8));
-const key = new THREE.DirectionalLight(0xffffff, 1.1); key.position.set(10,20,15); scene.add(key);
-const rim = new THREE.DirectionalLight(0x58a6ff, 0.5); rim.position.set(-15,5,-10); scene.add(rim);
-const grid = new THREE.GridHelper(90, 45, 0x223044, 0x15202c); grid.position.y = -6; scene.add(grid);
+scene.add(new THREE.AmbientLight(0xffffff, .55));
+const key = new THREE.DirectionalLight(0xffffff, .9); key.position.set(8, 22, 14); scene.add(key);
+const rim = new THREE.DirectionalLight(C.primary, .8); rim.position.set(-18, 6, -12); scene.add(rim);
 
-const clickable = [];
-function label(text, sub, parent){
+// floor: hairline grid + soft lavender glow under the gateway
+const grid = new THREE.GridHelper(100, 50, C.hair2, C.hair); grid.position.y = -6;
+grid.material.transparent = true; grid.material.opacity = .55; scene.add(grid);
+const glow = new THREE.Mesh(new THREE.CircleGeometry(22, 64),
+  new THREE.MeshBasicMaterial({ color:C.primary, transparent:true, opacity:.06 }));
+glow.rotation.x = -Math.PI/2; glow.position.y = -5.98; scene.add(glow);
+
+// gateway enclosure (glass slab around the stages)
+const slab = new THREE.Mesh(new THREE.BoxGeometry(27.5, 4.6, 3.4),
+  new THREE.MeshBasicMaterial({ color:C.primary, transparent:true, opacity:.035, depthWrite:false }));
+scene.add(slab);
+scene.add(new THREE.LineSegments(new THREE.EdgesGeometry(slab.geometry),
+  new THREE.LineBasicMaterial({ color:C.primary, transparent:true, opacity:.35 })));
+
+const pickable = [];
+function addLabel(parent, title, sub, cls='', y=1.75){
   const el = document.createElement('div');
-  el.className = 'lbl'; el.innerHTML = text + (sub?`<span class="s">${sub}</span>`:'');
-  const o = new CSS2DObject(el); o.position.set(0,1.85,0); parent.add(o);
+  el.className = 'lbl ' + cls;
+  el.innerHTML = esc(title) + (sub ? `<span class="s">${esc(sub)}</span>` : '');
+  const o = new CSS2DObject(el); o.position.set(0, y, 0); parent.add(o); return el;
 }
-function node(o){
-  const g = new THREE.Group(); g.position.set(o.x, o.y||0, o.z||0);
-  const geo = new THREE.BoxGeometry(o.w||3.2, o.h||2.5, o.d||1.3);
-  const mat = new THREE.MeshStandardMaterial({ color:o.color||COL.base, roughness:.55, metalness:.1, transparent:true, opacity:.96 });
+function block(o){
+  const g = new THREE.Group(); g.position.set(o.x, o.y || 0, o.z || 0);
+  const geo = new THREE.BoxGeometry(o.w || 3, o.h || 2.3, o.d || 1.4);
+  const mat = new THREE.MeshStandardMaterial({ color:o.color || C.s2, roughness:.6, metalness:.15, transparent:true, opacity:.97 });
   const mesh = new THREE.Mesh(geo, mat);
+  const edge = new THREE.LineSegments(new THREE.EdgesGeometry(geo),
+    new THREE.LineBasicMaterial({ color:o.edge || C.hair2, transparent:true, opacity:.9 }));
+  g.add(mesh, edge); scene.add(g);
+  addLabel(g, o.title, o.tag, '', (o.h || 2.3)/2 + .6 + (o.labelLift || 0));
   mesh.userData = { title:o.title, tag:o.tag, desc:o.desc };
-  const edges = new THREE.LineSegments(new THREE.EdgesGeometry(geo), new THREE.LineBasicMaterial({ color:o.edge||COL.accent, transparent:true, opacity:.75 }));
-  g.add(mesh); g.add(edges); label(o.title, o.tag, g); scene.add(g);
-  clickable.push(mesh);
-  g.userData = { mesh, edges, baseColor:o.color||COL.base, baseEdge:o.edge||COL.accent };
+  g.userData = { mesh, edge, edgeBase:o.edge || C.hair2 };
+  pickable.push(mesh);
   return g;
 }
-function link(a, b, color=COL.dim, dashed=false){
-  const mat = dashed
-    ? new THREE.LineDashedMaterial({ color, dashSize:.5, gapSize:.35, transparent:true, opacity:.55 })
-    : new THREE.LineBasicMaterial({ color, transparent:true, opacity:.5 });
-  const line = new THREE.Line(new THREE.BufferGeometry().setFromPoints([a.position.clone(), b.position.clone()]), mat);
-  if (dashed) line.computeLineDistances();
-  scene.add(line); return line;
+function wire(a, b, color=C.hair2, dashed=false){
+  const mat = dashed ? new THREE.LineDashedMaterial({ color, dashSize:.4, gapSize:.3, transparent:true, opacity:.7 })
+                     : new THREE.LineBasicMaterial({ color, transparent:true, opacity:.8 });
+  const l = new THREE.Line(new THREE.BufferGeometry().setFromPoints([a.position.clone(), b.position.clone()]), mat);
+  if (dashed) l.computeLineDistances();
+  scene.add(l); return l;
 }
 
-const agent = node({ x:-15, w:3.6, h:3, d:2, color:0x14212e, edge:COL.accent, title:'Agent IA', tag:'client',
-  desc:"L'agent qui veut appeler un outil. Aucun accès direct : tout passe par la gateway." });
-const tools = node({ x:16, w:3.6, h:3, d:2, color:0x14212e, edge:COL.allow, title:'Outils / Données', tag:'database.json',
-  desc:"Les outils réels. Atteints uniquement si la demande est autorisée." });
-
-const stageDefs = [
-  ['1 · Request','ToolRequest',"Identité (agent + rôles), outil, opération, arguments."],
-  ['2 · Registry','ToolRegistry',"Valide que l'outil/opération existe. Inconnu → refus."],
-  ['3 · Policy','PolicyEngine',"Décision déterministe : Allow / Deny / RequireApproval."],
-  ['4 · Audit','AuditLogger',"Décision écrite AVANT exécution (fail-closed)."],
-  ['5 · Approval','human gate',"Si RequireApproval : un humain approuve ou rejette."],
-  ['6 · Execution','ToolExecutor',"Si autorisé : exécute, puis audite le résultat."],
+const STAGES = [
+  ['0 · Auth',      'CredentialStore', "Le jeton est vérifié contre credentials.json. Identité et rôles viennent du magasin, jamais de la requête. Pas de jeton valide → refus, tracé dans l'audit."],
+  ['1 · Request',   'ToolRequest',     "La requête est construite avec l'identité authentifiée : agent, rôles, outil, opération, arguments."],
+  ['2 · Registry',  'ToolRegistry',    "L'outil et l'opération doivent être enregistrés. Inconnu → refus, jamais exécuté."],
+  ['3 · Policy',    'PolicyEngine',    "Décision déterministe : default-deny, deny-overrides → Allow / Deny / RequireApproval."],
+  ['4 · Audit',     'AuditLogger',     "La décision est écrite AVANT toute exécution. Échec d'écriture → pas d'exécution (fail-closed)."],
+  ['5 · Approval',  'human gate',      "Seulement si RequireApproval : un humain approuve ou rejette."],
+  ['6 · Execution', 'ToolExecutor',    "Seulement si autorisé : exécution sur les vraies données, résultat audité."],
 ];
-const stageX = i => -9 + i*3.9;
-const stages = stageDefs.map((s,i)=> node({ x:stageX(i), title:s[0], tag:s[1], desc:s[2], edge:COL.accent }));
-label('GATEWAY — couche de sécurité (PEP)', 'handle_request()', (()=>{const g=new THREE.Group();g.position.set(3.5,4.4,0);scene.add(g);return g;})());
+const sx = i => -11.1 + i * 3.7;
+const agent = block({ x:-17.2, w:3.2, h:2.8, d:2, color:C.s1, edge:C.primaryH, title:'Agent IA', tag:'client',
+  desc:"L'agent qui veut appeler un outil. Il n'a aucun accès direct : il présente un jeton et tout passe par la gateway." });
+const tools = block({ x:17.2, w:3.2, h:2.8, d:2, color:C.s1, edge:C.ok, title:'Outils / données', tag:'database.json',
+  desc:"Les outils réels. Atteints uniquement si la requête est authentifiée ET autorisée." });
+// Odd stages lift their label so neighbouring labels never overlap.
+const stages = STAGES.map((s, i) => block({ x:sx(i), title:s[0], tag:s[1], desc:s[2], w:2.9,
+  edge: i === 0 ? C.primaryH : C.hair2, labelLift: i % 2 ? 1.15 : 0 }));
+const creds   = block({ x:sx(0), y:-4.8, w:2.9, h:1.6, d:1.2, color:C.s1, edge:C.primaryH, title:'credentials.json', tag:'jetons → identité',
+  desc:"Le magasin de credentials : il associe chaque jeton à un agent et ses rôles. Invalide au démarrage → le serveur refuse de démarrer." });
+const polcfg  = block({ x:sx(3), y:-4.8, w:2.9, h:1.6, d:1.2, color:C.s1, edge:C.warn, title:'policy.json', tag:'PolicyLoader',
+  desc:"La politique, chargée et validée au démarrage. Invalide → le serveur refuse de démarrer." });
+const journal = block({ x:sx(4), y:-4.8, w:2.9, h:1.6, d:1.2, color:C.s1, edge:C.primary, title:'Journal JSONL', tag:'append-only',
+  desc:"Une ligne par décision, par exécution et par authentification refusée." });
 
-const policyCfg = node({ x:stageX(2), y:-5, w:3, h:1.8, d:1.2, color:0x1a1530, edge:COL.appr, title:'policy.json', tag:'PolicyLoader',
-  desc:"Chargée et validée au démarrage. Invalide → le serveur refuse de démarrer." });
-const journal = node({ x:stageX(3), y:-5, w:3, h:1.8, d:1.2, color:0x14212e, edge:COL.accent, title:'Journal JSONL', tag:'audit',
-  desc:"Trace append-only : une ligne par décision et par exécution." });
+const gwTitle = new THREE.Group(); gwTitle.position.set(0, 4.6, 0); scene.add(gwTitle);
+addLabel(gwTitle, 'Gateway — couche de sécurité', 'handle_request() · PEP', 'title', 0);
 
-link(agent, stages[0]);
-for (let i=0;i<stages.length-1;i++) link(stages[i], stages[i+1]);
-link(stages[5], tools, COL.allow);
-link(stages[2], policyCfg, COL.appr, true);
-link(stages[3], journal, COL.accent, true);
+wire(agent, stages[0], C.primaryH);
+for (let i = 0; i < stages.length - 1; i++) wire(stages[i], stages[i+1]);
+wire(stages[6], tools, C.ok);
+wire(stages[0], creds, C.primaryH, true);
+wire(stages[3], polcfg, C.warn, true);
+wire(stages[4], journal, C.primary, true);
 
-// packet
-const packet = new THREE.Mesh(new THREE.SphereGeometry(0.42,24,24),
-  new THREE.MeshStandardMaterial({ color:COL.accent, emissive:COL.accent, emissiveIntensity:.9 }));
-packet.visible = false; scene.add(packet);
-const PATH = [agent.position, ...stages.map(s=>s.position), tools.position];
+/* ============ packet + trail ============ */
+const packet = new THREE.Mesh(new THREE.SphereGeometry(.36, 24, 24),
+  new THREE.MeshStandardMaterial({ color:C.primaryH, emissive:C.primaryH, emissiveIntensity:1.1 }));
+const halo = new THREE.Mesh(new THREE.SphereGeometry(.8, 24, 24),
+  new THREE.MeshBasicMaterial({ color:C.primaryH, transparent:true, opacity:.16, depthWrite:false }));
+packet.add(halo); packet.visible = false; scene.add(packet);
+const PATH = [agent, ...stages, tools].map(g => g.position.clone());
 
-// ---- node selection ----
-const ray = new THREE.Raycaster(), m = new THREE.Vector2();
-renderer.domElement.addEventListener('pointerdown', e=>{
-  m.x=(e.clientX/innerWidth)*2-1; m.y=-(e.clientY/innerHeight)*2+1;
-  ray.setFromCamera(m,camera);
-  const hit = ray.intersectObjects(clickable)[0];
-  if (hit){ const u=hit.object.userData; showDecisionText(u.title, u.tag, u.desc); }
-});
+const ring = new THREE.Mesh(new THREE.RingGeometry(1.6, 1.75, 48),
+  new THREE.MeshBasicMaterial({ color:C.bad, transparent:true, opacity:0, side:THREE.DoubleSide, depthWrite:false }));
+scene.add(ring);
 
-// ---- stage coloring ----
+/* ============ stage state ============ */
+const STATE_COL = { pass:C.ok, stop:C.bad, pending:C.warn, skip:C.hair };
 function resetStages(){
-  stages.forEach(g=>{
-    g.userData.mesh.material.color.setHex(g.userData.baseColor);
-    g.userData.mesh.material.emissive.setHex(0x000000);
-    g.userData.edges.material.color.setHex(g.userData.baseEdge);
-    g.userData.mesh.scale.set(1,1,1);
+  stages.forEach(g => {
+    const { mesh, edge, edgeBase } = g.userData;
+    edge.material.color.setHex(edgeBase); edge.material.opacity = .9;
+    mesh.material.emissive.setHex(0); mesh.material.opacity = .97; mesh.scale.setScalar(1);
   });
 }
-const CLS_COL = { pass:COL.allow, stop:COL.deny, pending:COL.appr, skip:0x6e7781 };
-function paintStage(i, cls){
-  const c = CLS_COL[cls] || COL.accent;
-  const g = stages[i];
-  g.userData.edges.material.color.setHex(c);
-  g.userData.mesh.material.emissive.setHex(cls==='skip'?0x000000:c);
-  g.userData.mesh.material.emissiveIntensity = cls==='skip'?0:0.28;
-  if (cls==='skip') g.userData.mesh.material.opacity = 0.5; else g.userData.mesh.material.opacity = 0.96;
+function paint(i, cls){
+  const { mesh, edge } = stages[i].userData;
+  const c = STATE_COL[cls];
+  edge.material.color.setHex(c);
+  edge.material.opacity = cls === 'skip' ? .35 : 1;
+  mesh.material.emissive.setHex(cls === 'skip' ? 0 : c);
+  mesh.material.emissiveIntensity = .22;
+  mesh.material.opacity = cls === 'skip' ? .45 : .97;
 }
 
-// stage status from the real decision (mirrors the Rust gateway order)
+// Mirrors the server: authentication first, then the gateway order.
 function computeStages(d){
-  const S=(cls,st)=>({cls,st});
-  if (d.effect==='error') return [S('stop','invalide'),S('skip'),S('skip'),S('skip'),S('skip'),S('skip')];
-  if (d.denial_reason==='unknown_tool'||d.denial_reason==='unknown_operation')
-    return [S('pass'),S('stop',d.denial_reason),S('skip'),S('pass'),S('skip'),S('skip')];
-  if (d.effect==='deny') return [S('pass'),S('pass'),S('stop','deny'),S('pass'),S('skip'),S('skip')];
-  if (d.effect==='require_approval'){
-    const ap = d.executed?S('pass','approved'):S('stop','rejected');
-    return [S('pass'),S('pass'),S('pending'),S('pass'),ap,d.executed?S('pass'):S('skip')];
-  }
-  return [S('pass'),S('pass'),S('pass'),S('pass'),S('skip'),d.executed?S('pass'):S('stop','échec')];
+  const P = 'pass', X = 'stop', W = 'pending', _ = 'skip';
+  if (d.effect === 'unauthenticated') return [X,_,_,_,_,_,_];
+  if (d.effect === 'error')          return [P,X,_,_,_,_,_];
+  if (d.denial_reason === 'unknown_tool' || d.denial_reason === 'unknown_operation') return [P,P,X,_,P,_,_];
+  if (d.effect === 'deny')           return [P,P,P,X,P,_,_];
+  if (d.effect === 'require_approval') return [P,P,P,W,P, d.executed ? P : X, d.executed ? P : _];
+  return [P,P,P,P,P,_, d.executed ? P : X];
 }
 
-// ---- animate a decision through the pipeline ----
-let anim = null;
-function runDecision(d){
-  resetStages();
+let anim = null, last = null;
+function play(d){
+  resetStages(); ring.material.opacity = 0;
   const st = computeStages(d);
-  const stopIdx = st.findIndex(s=>s.cls==='stop');
-  const endPathIdx = stopIdx>=0 ? stopIdx+1 : PATH.length-1; // path index to travel to
-  const finalColor = stopIdx>=0 ? COL.deny : COL.allow;
-  anim = { st, stopIdx, endPathIdx, finalColor, t:0, done:false };
-  packet.visible = true;
+  const stop = st.indexOf('stop');
+  anim = { st, stop, end: stop >= 0 ? stop + 1 : PATH.length - 1, t:0, done:false };
+  packet.visible = true; packet.position.copy(PATH[0]);
 }
-function tickAnim(dt){
+function tick(dt){
+  if (ring.material.opacity > 0){ ring.material.opacity = Math.max(0, ring.material.opacity - dt*.5); ring.scale.multiplyScalar(1 + dt*.6); }
   if (!anim || anim.done) return;
-  anim.t += dt*1.6;
-  const seg = Math.floor(anim.t);
-  // paint stages as the packet reaches them
-  for (let i=0;i<=Math.min(seg, anim.st.length-1);i++){
-    if (i<=anim.endPathIdx-1) paintStage(i, anim.st[i].cls);
-  }
-  if (anim.t >= anim.endPathIdx){
-    packet.position.copy(PATH[anim.endPathIdx]);
-    packet.material.color.setHex(anim.finalColor); packet.material.emissive.setHex(anim.finalColor);
-    // emphasize the decisive stage
-    if (anim.stopIdx>=0) stages[anim.stopIdx].userData.mesh.scale.set(1.14,1.14,1.14);
+  anim.t += dt * 1.9;
+  const seg = Math.min(Math.floor(anim.t), anim.end);
+  for (let i = 0; i < seg && i < stages.length; i++) paint(i, anim.st[i]);
+  if (anim.t >= anim.end){
+    packet.position.copy(PATH[anim.end]);
+    if (anim.stop >= 0){
+      paint(anim.stop, 'stop');
+      stages[anim.stop].userData.mesh.scale.setScalar(1.1);
+      ring.position.copy(PATH[anim.end]); ring.scale.setScalar(1); ring.material.opacity = .9;
+      ring.lookAt(camera.position);
+    }
+    // paint what the request never reached as skipped
+    for (let i = anim.end; i < stages.length; i++) if (anim.st[i] === 'skip') paint(i, 'skip');
+    const col = anim.stop >= 0 ? C.bad : C.ok;
+    packet.material.color.setHex(col); packet.material.emissive.setHex(col); halo.material.color.setHex(col);
     anim.done = true;
-    setTimeout(()=>{ if(anim&&anim.done) packet.visible=false; }, 1400);
+    setTimeout(() => { if (anim && anim.done) packet.visible = false; }, 1600);
     return;
   }
   const f = anim.t - seg;
-  packet.position.lerpVectors(PATH[seg], PATH[seg+1], f);
-  packet.position.y += Math.sin(f*Math.PI)*0.6;
-  const cls = anim.st[Math.min(seg, anim.st.length-1)].cls;
-  const c = CLS_COL[cls]||COL.accent;
-  packet.material.color.setHex(c); packet.material.emissive.setHex(c);
+  packet.position.lerpVectors(PATH[seg], PATH[seg + 1], f);
+  packet.position.y += Math.sin(f * Math.PI) * .7;
+  const cls = seg === 0 ? 'pass' : anim.st[Math.min(seg - 1, stages.length - 1)];
+  const c = cls === 'stop' ? C.bad : cls === 'pending' ? C.warn : C.primaryH;
+  packet.material.color.setHex(c); packet.material.emissive.setHex(c); halo.material.color.setHex(c);
 }
 
-// ---- data / API ----
-const presets = {
-  read:    {roles:'analyst',tool:'database',operation:'read',args:'{ "table": "alerts" }'},
-  delete:  {roles:'analyst',tool:'database',operation:'delete',args:'{ "table": "alerts" }'},
-  admin:   {roles:'administrator',tool:'database',operation:'delete',args:'{ "table": "incidents" }'},
-  unknown: {roles:'analyst',tool:'payments',operation:'transfer',args:'{}'},
-};
-for (const b of document.querySelectorAll('.presets button')) b.addEventListener('click', ()=>{
-  const p = presets[b.dataset.p];
-  $('roles').value=p.roles; $('tool').value=p.tool; $('operation').value=p.operation; $('arguments').value=p.args;
+/* ============ picking (click a block → explanation) ============ */
+const ray = new THREE.Raycaster(), ndc = new THREE.Vector2();
+let downAt = null;
+renderer.domElement.addEventListener('pointerdown', e => { downAt = [e.clientX, e.clientY]; });
+renderer.domElement.addEventListener('pointerup', e => {
+  if (!downAt || Math.hypot(e.clientX - downAt[0], e.clientY - downAt[1]) > 4) return; // a drag, not a click
+  ndc.set((e.clientX/innerWidth)*2 - 1, -(e.clientY/innerHeight)*2 + 1);
+  ray.setFromCamera(ndc, camera);
+  const hit = ray.intersectObjects(pickable)[0];
+  if (hit){ const u = hit.object.userData; explain(u.title, u.tag, u.desc); }
+});
+renderer.domElement.addEventListener('pointermove', e => {
+  ndc.set((e.clientX/innerWidth)*2 - 1, -(e.clientY/innerHeight)*2 + 1);
+  ray.setFromCamera(ndc, camera);
+  renderer.domElement.style.cursor = ray.intersectObjects(pickable).length ? 'pointer' : 'grab';
 });
 
+/* ============ camera views ============ */
+let camTween = null;
+function goView(name){
+  const v = VIEWS[name];
+  camTween = { fromP:camera.position.clone(), fromT:controls.target.clone(), toP:v.pos, toT:v.target, t:0 };
+}
+document.querySelectorAll('#cam [data-v]').forEach(b => b.addEventListener('click', () => goView(b.dataset.v)));
+$('replay').addEventListener('click', () => { if (last) play(last); else toast('Aucune requête à rejouer'); });
+
+/* ============ UI: composer ============ */
+const AGENTS = {
+  analyst:{ token:'tok-analyst' },
+  admin:  { token:'tok-admin' },
+  forged: { token:'tok-forged-123' },
+  none:   { token:'' },
+};
+const SCEN = {
+  read:   { tool:'database', operation:'read',     args:'{ "table": "alerts" }' },
+  delete: { tool:'database', operation:'delete',   args:'{ "table": "alerts" }' },
+  unknown:{ tool:'payments', operation:'transfer', args:'{}' },
+};
+document.querySelectorAll('#agents button').forEach(b => b.addEventListener('click', () => {
+  document.querySelectorAll('#agents button').forEach(x => x.classList.toggle('on', x === b));
+  $('token').value = AGENTS[b.dataset.a].token;
+}));
+document.querySelectorAll('.scen .chip').forEach(b => b.addEventListener('click', () => {
+  const s = SCEN[b.dataset.s];
+  $('tool').value = s.tool; $('operation').value = s.operation; $('arguments').value = s.args;
+}));
+$('eye').addEventListener('click', () => {
+  const t = $('token'); const show = t.type === 'password';
+  t.type = show ? 'text' : 'password'; $('eye').textContent = show ? 'masquer' : 'voir';
+});
 $('send').addEventListener('click', send);
+addEventListener('keydown', e => { if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') send(); });
+
+function toast(msg){
+  const t = $('toast'); t.textContent = msg; t.classList.add('show');
+  clearTimeout(toast.h); toast.h = setTimeout(() => t.classList.remove('show'), 2200);
+}
+
 async function send(){
   let args;
   try { args = JSON.parse($('arguments').value || '{}'); }
-  catch { alert('Arguments : JSON invalide'); return; }
-  const body = {
-    agent_id:$('agent_id').value,
-    roles:$('roles').value.split(',').map(r=>r.trim()).filter(Boolean),
-    tool:$('tool').value, operation:$('operation').value, arguments:args, approve:$('approve').checked,
-  };
-  let d;
-  try { d = await (await fetch('/authorize',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(body)})).json(); }
-  catch(e){ alert('Serveur injoignable'); return; }
-  showDecision(d); runDecision(d); loadAudit();
+  catch { toast('Arguments : JSON invalide'); return; }
+  const body = { token:$('token').value, tool:$('tool').value, operation:$('operation').value,
+                 arguments:args, approve:$('approve').checked };
+  const btn = $('send'); btn.disabled = true;
+  try {
+    const r = await fetch('/authorize', { method:'POST', headers:{'content-type':'application/json'}, body:JSON.stringify(body) });
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    const d = await r.json();
+    last = d; showIdentity(d); showDecision(d); play(d); loadAudit(true);
+  } catch (e) { toast('Serveur injoignable : ' + e.message); setOnline(false); }
+  finally { btn.disabled = false; }
 }
 
+function showIdentity(d){
+  const av = $('av'), roles = $('roles');
+  if (d.authenticated){
+    av.className = 'avatar ok'; av.textContent = (d.agent_id || '?').slice(0, 1).toUpperCase();
+    $('who').textContent = d.agent_id; $('whoSub').textContent = 'authentifié · jeton valide';
+    roles.innerHTML = d.roles.map(r => `<span class="role">${esc(r)}</span>`).join('');
+    $('identNote').textContent = 'Rôles dérivés du magasin de credentials.';
+  } else {
+    av.className = 'avatar bad'; av.textContent = '!';
+    $('who').textContent = 'Non authentifié';
+    $('whoSub').textContent = d.denial_reason === 'missing_token' ? 'aucun jeton présenté' : 'jeton inconnu';
+    roles.innerHTML = '';
+    $('identNote').textContent = "Aucune identité : la requête est refusée avant même d'atteindre la politique.";
+  }
+}
 function showDecision(d){
-  $('decision').style.display='block';
-  const b=$('badge'); b.textContent=d.effect+(d.denial_reason?' · '+d.denial_reason:''); b.className='badge '+d.effect;
-  $('reason').textContent=d.error||d.reason; $('rule').textContent=d.matched_rule_id||'—';
-  $('executed').textContent=d.executed?'oui':'non';
-  const o=$('output');
-  if (d.output){ o.style.display='block'; o.textContent=JSON.stringify(d.output,null,2); } else o.style.display='none';
+  const label = { allow:'Allow', deny:'Deny', require_approval:'Approbation requise', unauthenticated:'Non authentifié', error:'Erreur' }[d.effect] || d.effect;
+  $('dec').className = '';
+  $('dec').innerHTML =
+    `<span class="badge ${esc(d.effect)}">${esc(label)}</span>` +
+    `<dl class="kv">` +
+      `<dt>raison</dt><dd>${esc(d.error || d.reason)}</dd>` +
+      `<dt>règle</dt><dd class="mono">${esc(d.matched_rule_id || '—')}</dd>` +
+      (d.denial_reason ? `<dt>motif</dt><dd class="mono">${esc(d.denial_reason)}</dd>` : '') +
+      `<dt>exécuté</dt><dd>${d.executed ? 'oui' : 'non'}</dd>` +
+    `</dl>` +
+    (d.output ? `<pre>${esc(JSON.stringify(d.output, null, 2))}</pre>` : '');
 }
-function showDecisionText(title, tag, desc){
-  $('decision').style.display='block';
-  $('badge').textContent=tag||''; $('badge').className='badge';
-  $('reason').textContent=desc||''; $('rule').textContent=title||'—'; $('executed').textContent='—';
-  $('output').style.display='none';
+function explain(title, tag, desc){
+  $('dec').className = '';
+  $('dec').innerHTML = `<span class="badge">${esc(tag || 'composant')}</span>` +
+    `<div style="margin-top:10px;font-weight:500">${esc(title)}</div>` +
+    `<div class="note" style="margin-top:6px;color:var(--ink2)">${esc(desc)}</div>`;
 }
 
-function esc(v){ return String(v==null?'':v).replace(/[&<>]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;'}[c])); }
+/* ============ data ============ */
+function setOnline(on){
+  $('srvDot').className = 'dot ' + (on ? 'on' : 'off');
+  $('srvTxt').textContent = on ? 'gateway en ligne' : 'hors ligne';
+}
 
-async function loadAudit(){
+let seen = 0;
+async function loadAudit(flashNew){
   let recs;
-  try { recs = await (await fetch('/audit')).json(); } catch { return; }
-  // metrics
-  let allow=0,deny=0,appr=0,ok=0,fail=0,auth=0;
+  try { const r = await fetch('/audit'); recs = await r.json(); setOnline(true); }
+  catch { setOnline(false); return; }
+
+  let allow = 0, deny = 0, appr = 0, auth = 0, ok = 0, total = 0;
   for (const r of recs){
-    if (r.record_type==='execution'){ if(r.execution?.status==='success') ok++; else fail++; }
-    else { auth++; const e=r.decision?.effect; if(e==='allow')allow++; else if(e==='deny')deny++; else if(e==='require_approval')appr++; }
+    if (r.record_type === 'execution'){ if (r.execution?.status === 'success') ok++; }
+    else if (r.record_type === 'authentication'){ auth++; total++; }
+    else { total++; const e = r.decision?.effect; if (e === 'allow') allow++; else if (e === 'deny') deny++; else if (e === 'require_approval') appr++; }
   }
-  $('m_total').textContent=auth; $('m_allow').textContent=allow; $('m_deny').textContent=deny;
-  $('m_appr').textContent=appr; $('m_ok').textContent=ok; $('m_fail').textContent=fail;
-  // feed
-  const log=$('log');
-  if(!recs.length){ log.innerHTML='<span style="color:var(--muted)">aucun enregistrement</span>'; return; }
-  log.innerHTML='';
-  for (const r of recs.slice().reverse().slice(0,40)){
-    const exec = r.record_type==='execution';
-    const val = exec ? (r.execution?.status||'') : (r.decision?.effect||'');
-    const cls = exec ? (val==='success'?'a':'d') : (val==='allow'?'a':val==='deny'?'d':val==='require_approval'?'p':'x');
-    const e=document.createElement('div'); e.className='e';
-    e.innerHTML = `<span class="t">${esc((r.request_id||'').slice(-6))}</span>`
-      + `<span>${esc(r.tool)}/${esc(r.operation)}</span>`
-      + `<span class="${cls}" style="margin-left:auto">${esc(val)}</span>`;
-    log.appendChild(e);
-  }
+  const set = (id, v) => { $(id).textContent = v; };
+  set('m_total', total); set('m_allow', allow); set('m_deny', deny); set('m_appr', appr); set('m_auth', auth); set('m_ok', ok);
+  const pct = v => total ? (v / total * 100) + '%' : '0';
+  $('bar').innerHTML = `<span style="width:${pct(allow)};background:var(--ok)"></span>` +
+    `<span style="width:${pct(appr)};background:var(--warn)"></span>` +
+    `<span style="width:${pct(deny)};background:var(--bad)"></span>` +
+    `<span style="width:${pct(auth)};background:#8a2a2e"></span>`;
+
+  const log = $('log');
+  if (!recs.length){ log.innerHTML = '<span class="empty">aucun enregistrement</span>'; seen = 0; return; }
+  const fresh = flashNew ? recs.length - seen : 0;
+  seen = recs.length;
+  log.innerHTML = recs.slice().reverse().slice(0, 50).map((r, i) => {
+    let what = `${r.tool}/${r.operation}`, val, cls;
+    if (r.record_type === 'execution'){ val = r.execution?.status; cls = val === 'success' ? 'ok' : 'bad'; what = '↳ ' + what; }
+    else if (r.record_type === 'authentication'){ val = 'auth: ' + (r.authentication?.reason || 'échec'); cls = 'bad'; }
+    else { val = r.decision?.effect; cls = val === 'allow' ? 'ok' : val === 'deny' ? 'bad' : val === 'require_approval' ? 'warn' : 'mut'; }
+    const who = r.identity?.agent_id ? r.identity.agent_id : (r.record_type === 'authentication' ? 'inconnu' : '');
+    const ts = r.timestamp?.unix_seconds ? new Date(r.timestamp.unix_seconds * 1000).toLocaleTimeString('fr-FR') : '';
+    return `<div class="ev${i < fresh ? ' new' : ''}" title="${esc(who)}">` +
+      `<span class="t">${esc(ts.slice(0, 8))}</span><span class="w">${esc(what)}</span><span class="s ${cls}">${esc(val)}</span></div>`;
+  }).join('');
 }
 
 async function loadPolicy(){
-  let p;
-  try { p = await (await fetch('/policy')).json(); } catch { return; }
-  const el=$('rules'); el.innerHTML='';
-  for (const r of p.rules){
-    const d=document.createElement('div'); d.className='r';
-    d.innerHTML = `<span>${esc(r.role)} · ${esc(r.tool)}/${esc(r.operation)}</span>`
-      + `<span class="tagd ${r.effect}">${esc(r.effect)}</span>`;
-    el.appendChild(d);
-  }
-  if(!p.rules.length) el.innerHTML='<span style="color:var(--muted)">aucune règle</span>';
+  try {
+    const p = await (await fetch('/policy')).json();
+    $('pol').textContent = 'policy rév. ' + p.metadata.revision;
+    $('polRev').textContent = p.metadata.policy_id;
+    $('rules').className = '';
+    $('rules').innerHTML = p.rules.length ? p.rules.map(r =>
+      `<div class="rule"><div>${esc(r.role)} <span style="color:var(--ink4)">→</span> ${esc(r.tool)}/${esc(r.operation)}<div class="id">${esc(r.id)}</div></div>` +
+      `<span class="eff ${esc(r.effect)}">${esc(r.effect)}</span></div>`).join('')
+      : '<span class="empty">aucune règle (default-deny)</span>';
+  } catch { $('rules').textContent = 'indisponible'; }
 }
 
-// auto-refresh
-let timer=null;
-function setAuto(on){ clearInterval(timer); if(on) timer=setInterval(loadAudit, 2000); }
-$('auto').addEventListener('change', e=>setAuto(e.target.checked));
-setAuto(true);
+let timer = null;
+function setAuto(on){ clearInterval(timer); if (on) timer = setInterval(() => loadAudit(true), 2000); }
+$('auto').addEventListener('change', e => setAuto(e.target.checked));
 
-$('btnReset').addEventListener('click', ()=>{ camera.position.copy(HOME); controls.target.set(2.5,0,0); });
-
-// ---- loop ----
+/* ============ loop ============ */
 const clock = new THREE.Clock();
 function loop(){
   requestAnimationFrame(loop);
-  tickAnim(clock.getDelta());
+  const dt = Math.min(clock.getDelta(), .05);
+  tick(dt);
+  if (camTween){
+    camTween.t = Math.min(1, camTween.t + dt * 1.6);
+    const k = 1 - Math.pow(1 - camTween.t, 3);
+    camera.position.lerpVectors(camTween.fromP, camTween.toP, k);
+    controls.target.lerpVectors(camTween.fromT, camTween.toT, k);
+    if (camTween.t >= 1) camTween = null;
+  }
+  glow.material.opacity = .05 + Math.sin(clock.elapsedTime * 1.2) * .015;
   controls.update();
   renderer.render(scene, camera);
-  labelRenderer.render(scene, camera);
+  labels.render(scene, camera);
 }
 loop();
-addEventListener('resize', ()=>{
-  camera.aspect=innerWidth/innerHeight; camera.updateProjectionMatrix();
-  renderer.setSize(innerWidth,innerHeight); labelRenderer.setSize(innerWidth,innerHeight);
+addEventListener('resize', () => {
+  renderer.setSize(innerWidth, innerHeight); labels.setSize(innerWidth, innerHeight);
+  fitLayout(); goView('front');
 });
 
-loadAudit(); loadPolicy();
+loadPolicy(); loadAudit(false); setAuto(true);
 </script>
 <script>
-setTimeout(()=>{ if(!document.querySelector('#app canvas')) document.getElementById('err').style.display='grid'; }, 3500);
+// If the module never ran (CDN blocked), explain why instead of a blank page.
+setTimeout(() => { if (!document.querySelector('#app canvas')) document.getElementById('err').style.display = 'grid'; }, 3500);
 </script>
 </body>
 </html>

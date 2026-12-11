@@ -87,6 +87,29 @@ impl AuditLogger {
         self.write_entry(&entry)
     }
 
+    /// Appends one failed-authentication record.
+    ///
+    /// A refused credential is a security signal (forged or leaked token,
+    /// brute force), so it must be traceable even though no identity — and
+    /// therefore no `ToolRequest` — exists. Tool and operation are the
+    /// caller's unverified claims; JSON serialization keeps them on one line.
+    pub fn append_auth_failure(&self, tool: &str, operation: &str, reason: &str) -> io::Result<()> {
+        let timestamp = timestamp_value(SystemTime::now())?;
+
+        let entry = json!({
+            "record_type": "authentication",
+            "timestamp": timestamp,
+            "tool": tool,
+            "operation": operation,
+            "authentication": {
+                "status": "failure",
+                "reason": reason,
+            }
+        });
+
+        self.write_entry(&entry)
+    }
+
     /// Serializes one JSON entry and appends it as a single line.
     fn write_entry(&self, entry: &Value) -> io::Result<()> {
         if let Some(parent) = self.path.parent()

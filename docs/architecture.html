@@ -83,9 +83,10 @@
 </table>
 
 <h2>2. Le cycle de vie d'une demande</h2>
-<p>Chaque appel d'outil traverse la <em>gateway</em> (<code>src/gateway/mod.rs</code>, fonction <code>handle_request</code>) dans cet ordre&nbsp;:</p>
+<p>Chaque appel d'outil est d'abord <strong>authentifié</strong> (étape 0, à l'entrée du serveur), puis traverse la <em>gateway</em> (<code>src/gateway/mod.rs</code>, fonction <code>handle_request</code>) dans cet ordre&nbsp;:</p>
 <div class="pipe">
-  <div class="stage"><div class="n">1 · Request</div><div class="t">Demande</div><div class="d">Identité (agent + rôles) + outil + opération + arguments.</div></div>
+  <div class="stage"><div class="n">0 · Auth</div><div class="t">Qui es-tu&nbsp;?</div><div class="d">Le jeton est vérifié. Identité et rôles viennent du magasin de credentials. Invalide → refus tracé.</div></div>
+  <div class="stage"><div class="n">1 · Request</div><div class="t">Demande</div><div class="d">Identité <em>authentifiée</em> + outil + opération + arguments.</div></div>
   <div class="stage"><div class="n">2 · Registry</div><div class="t">Validation</div><div class="d">Outil/opération inconnus → <span class="pill deny">Deny</span>, jamais exécuté.</div></div>
   <div class="stage"><div class="n">3 · Policy</div><div class="t">Décision</div><div class="d">Évaluation déterministe → <span class="pill allow">Allow</span> / <span class="pill deny">Deny</span> / <span class="pill appr">Approval</span>.</div></div>
   <div class="stage"><div class="n">4 · Audit</div><div class="t">Journal</div><div class="d">La décision est écrite <em>avant</em> toute exécution (fail-closed).</div></div>
@@ -101,6 +102,7 @@
 <div class="tree"><span class="dir">agent-access-control-lab/</span>
 ├─ Cargo.toml                 <span class="cmt"># manifeste du crate + dépendances</span>
 ├─ policy.json                <span class="cmt"># la politique d'autorisation (règles)</span>
+├─ credentials.json           <span class="cmt"># v0.5 : jetons → identité (agent + rôles)</span>
 ├─ README.md
 ├─ <span class="dir">data/</span>
 │  └─ database.json           <span class="cmt"># magasin de données réel (alerts/users/incidents)</span>
@@ -108,9 +110,10 @@
 │  ├─ lib.rs                  <span class="cmt"># déclare les modules de la bibliothèque</span>
 │  ├─ main.rs                 <span class="cmt"># démo en terminal (4 scénarios)</span>
 │  ├─ <span class="dir">bin/</span>
-│  │  ├─ server.rs            <span class="cmt"># serveur HTTP + endpoints + MCP/JSON-RPC</span>
-│  │  └─ dashboard.html       <span class="cmt"># UI web (vue pipeline)</span>
-│  ├─ <span class="dir">identity/</span>              <span class="cmt"># QUI fait la demande</span>
+│  │  ├─ server.rs            <span class="cmt"># serveur HTTP : auth par jeton + endpoints + MCP/JSON-RPC</span>
+│  │  ├─ dashboard3d.html     <span class="cmt"># console 3D live (servie sur /)</span>
+│  │  └─ dashboard.html       <span class="cmt"># vue classique sans CDN (servie sur /classic)</span>
+│  ├─ <span class="dir">identity/</span>              <span class="cmt"># QUI fait la demande + PREUVE (credentials)</span>
 │  ├─ <span class="dir">authz/</span>                 <span class="cmt"># vocabulaire demande + décision</span>
 │  ├─ <span class="dir">policy/</span>                <span class="cmt"># le cerveau : règles + moteur (PDP)</span>
 │  ├─ <span class="dir">tools/</span>                 <span class="cmt"># registre + exécuteurs</span>
@@ -123,10 +126,11 @@
 <h2>4. Chaque fichier, son rôle</h2>
 
 <div class="mod">
-  <div class="head"><div class="path">src/identity/</div><div class="role">Qui fait la demande — l'identité de l'agent.</div></div>
+  <div class="head"><div class="path">src/identity/</div><div class="role">Qui fait la demande — et la preuve que c'est bien lui.</div></div>
   <table>
     <tr><th>Fichier</th><th>Responsabilité</th></tr>
     <tr><td><code>agent.rs</code></td><td>Types <code>Role</code>, <code>AgentId</code>, <code>AgentIdentity</code> — validés (pas de chaîne vide/invalide).</td></tr>
+    <tr><td><code>credentials.rs</code></td><td><strong>v0.5.</strong> <code>CredentialStore</code> : charge et valide <code>credentials.json</code>, puis <code>authenticate(jeton)</code> renvoie l'identité prouvée — ou <code>AuthError</code> (<code>MissingToken</code> / <code>UnknownToken</code>).</td></tr>
     <tr><td><code>mod.rs</code></td><td>Expose les types du module.</td></tr>
   </table>
 </div>
@@ -285,23 +289,27 @@
 
 <h3>Serveur + dashboard web</h3>
 <pre><code>cargo run --bin server</code></pre>
-<p>Puis ouvrir <a href="http://127.0.0.1:3002">http://127.0.0.1:3002</a> dans un navigateur.
-Boutons de test rapide&nbsp;: <span class="pill allow">analyst · read</span>, <span class="pill deny">analyst · delete</span>,
-<span class="pill appr">admin · delete</span>, <span class="pill deny">unknown tool</span>.</p>
+<p>Puis ouvrir <a href="http://127.0.0.1:3002">http://127.0.0.1:3002</a> (console 3D) ou
+<a href="http://127.0.0.1:3002/classic">/classic</a> (vue simple, sans internet).
+Choisis un agent (<span class="pill allow">Analyste</span>, <span class="pill appr">Admin</span>,
+<span class="pill deny">Jeton forgé</span>, <span class="pill deny">Sans jeton</span>), un scénario, puis <em>Envoyer</em> (ou <code>Ctrl + Entrée</code>).</p>
+<p class="muted">Jetons de démo (fichier <code>credentials.json</code>) : <code>tok-analyst</code> → rôle <code>analyst</code>,
+<code>tok-admin</code> → rôle <code>administrator</code>.</p>
 
 <h3>Appeler l'endpoint MCP / JSON-RPC directement</h3>
 <p>Lister les outils&nbsp;:</p>
 <pre><code>curl -X POST http://127.0.0.1:3002/mcp \
   -H "content-type: application/json" \
   --data '{"jsonrpc":"2.0","id":1,"method":"tools/list"}'</code></pre>
-<p>Appeler un outil (lecture autorisée pour le rôle <code>analyst</code>)&nbsp;:</p>
+<p>Appeler un outil en présentant un jeton (ici celui de l'analyste, lecture autorisée)&nbsp;:</p>
 <pre><code>curl -X POST http://127.0.0.1:3002/mcp \
   -H "content-type: application/json" \
   --data '{"jsonrpc":"2.0","id":2,"method":"tools/call",
     "params":{"name":"database.read","arguments":{"table":"alerts"},
-    "identity":{"agent_id":"mcp-agent","roles":["analyst"]}}}'</code></pre>
-<p>Une suppression par un <code>analyst</code> est refusée&nbsp;: la réponse est une erreur JSON-RPC
-<code>-32000</code> portant l'effet, la raison du refus et la règle qui a correspondu — l'outil n'est jamais appelé.</p>
+    "token":"tok-analyst"}}'</code></pre>
+<p>Une suppression par un <code>analyst</code> est refusée&nbsp;: erreur JSON-RPC <code>-32000</code> portant l'effet,
+la raison et la règle — l'outil n'est jamais appelé. Un jeton absent ou inconnu donne l'erreur <code>-32001</code>
+(<em>authentication failed</em>) et l'échec est écrit dans le journal d'audit.</p>
 
 <div class="note">
   <strong>Note Windows :</strong> un intercepteur local peut casser l'affichage de la réponse dans
@@ -317,18 +325,71 @@ Boutons de test rapide&nbsp;: <span class="pill allow">analyst · read</span>, <
   <tr><td><strong>Décision tracée avant exécution</strong></td><td>La trace d'audit reflète ce qui a été <em>décidé</em>, indépendamment de ce qui s'est <em>exécuté</em> — non-répudiable.</td></tr>
   <tr><td><strong>Config validée strictement</strong></td><td>Schéma, IDs, doublons, champs inconnus : une politique mal écrite est rejetée au chargement, pas découverte en production.</td></tr>
   <tr><td><strong>Exécuteur découplé (trait)</strong></td><td>Mock, fichier réel, ou un vrai connecteur demain : on branche sans toucher à la logique de sécurité.</td></tr>
+  <tr><td><strong>Identité authentifiée</strong></td><td>v0.5 : un agent ne peut plus s'inventer des rôles. Sans jeton valide, rien ne passe, et chaque tentative refusée est tracée.</td></tr>
   <tr><td><strong>3 interfaces + tests verts</strong></td><td>Terminal, HTTP/dashboard, MCP/JSON-RPC, le tout couvert par une suite de tests d'intégration.</td></tr>
 </table>
 <div class="note">
-  <strong>Honnêteté sur les limites (→ v0.5) :</strong> l'identité des rôles est <em>déclarée</em> dans la requête (pas encore authentifiée),
+  <strong>Honnêteté sur les limites :</strong> les jetons sont en clair dans un fichier local (pas encore de hachage ni de rotation),
   l'approbation humaine est un prototype, l'audit est un fichier JSONL local (pas un stockage central inviolable),
-  et le déploiement est mono-nœud. Ces points sont le périmètre de la phase v0.5.
+  et le déploiement est mono-nœud. Délégation, permissions expirables, révocation et credential broker restent à faire (v0.5).
+</div>
+
+<h2>8. v0.5 — L'identité authentifiée (le concept)</h2>
+<p>
+  <strong>Le problème qu'on corrige.</strong> Jusqu'à v0.4, l'agent écrivait lui-même dans sa requête
+  <code>"roles": ["administrator"]</code> — et on le croyait. Une politique parfaite ne sert à rien si l'attaquant
+  choisit ses propres rôles : c'est l'<em>usurpation d'identité</em> (OWASP ASI : identity spoofing / privilege compromise).
+</p>
+<p>
+  <strong>La règle maintenant.</strong> L'identité se <em>prouve</em>, elle ne se <em>déclare</em> pas. L'agent présente un
+  <strong>jeton</strong> (comme un badge). Le serveur le compare au <strong>magasin de credentials</strong>, qui seul sait
+  quel agent et quels rôles correspondent à ce jeton.
+</p>
+
+<div class="pipe">
+  <div class="stage"><div class="n">Avant (v0.4)</div><div class="t">Déclaré</div><div class="d">« Je suis admin » → cru sur parole.</div></div>
+  <div class="stage"><div class="n">Maintenant (v0.5)</div><div class="t">Prouvé</div><div class="d"><code>tok-admin</code> → le magasin dit : <code>soc-admin-agent</code>, rôle <code>administrator</code>.</div></div>
+</div>
+
+<div class="mod">
+  <div class="head"><div class="path">Le parcours d'un jeton</div><div class="role">server.rs → CredentialStore → gateway inchangée</div></div>
+  <div style="padding:0 18px 14px">
+  <ol style="margin:12px 0 0;padding-left:20px">
+    <li>La requête arrive avec <code>token</code> (dans <code>/authorize</code>) ou <code>params.token</code> (dans <code>/mcp</code>).
+        Tout <code>agent_id</code> ou <code>roles</code> envoyé par l'appelant est <strong>ignoré</strong>.</li>
+    <li><code>CredentialStore::authenticate(jeton)</code> :
+      <ul>
+        <li>jeton vide → <span class="pill deny">MissingToken</span></li>
+        <li>jeton inconnu → <span class="pill deny">UnknownToken</span></li>
+        <li>jeton connu → l'<code>AgentIdentity</code> enregistrée (agent + rôles).</li>
+      </ul></li>
+    <li>Échec → réponse <code>unauthenticated</code> + ligne <code>"record_type":"authentication"</code> dans le journal.
+        La politique n'est même pas consultée.</li>
+    <li>Succès → la requête est construite avec l'identité prouvée et part dans <code>handle_request</code>, <strong>sans aucun changement</strong>
+        dans la gateway ni le moteur de politique.</li>
+  </ol>
+  </div>
+</div>
+
+<table>
+  <tr><th>Choix de conception</th><th>Pourquoi</th></tr>
+  <tr><td>Authentifier <strong>à l'entrée</strong> (serveur), pas dans la gateway</td><td>Séparation des rôles : l'authentification répond à « qui es-tu&nbsp;? », la gateway à « as-tu le droit&nbsp;? ». Le moteur reste testé et inchangé.</td></tr>
+  <tr><td><strong>Fail-closed</strong> au démarrage</td><td><code>credentials.json</code> absent ou invalide (jeton vide, doublon, champ inconnu, identité invalide) → le serveur refuse de démarrer.</td></tr>
+  <tr><td>Échecs d'auth <strong>audités</strong></td><td>En SOC, une rafale de jetons refusés = brute force ou fuite de jeton. C'est un signal de détection, il doit être tracé.</td></tr>
+  <tr><td>Journal <strong>anti-injection</strong></td><td>L'outil/opération d'un appelant non authentifié est non fiable ; la sérialisation JSON empêche d'injecter une fausse ligne (testé).</td></tr>
+  <tr><td>Jeton <strong>masqué</strong> dans l'UI</td><td>Un jeton est un secret : champ de type mot de passe, bouton « voir » explicite.</td></tr>
+</table>
+
+<div class="note">
+  <strong>Ce qui reste dans v0.5 :</strong> délégation <em>user → agent</em> (un agent agit au nom d'un humain précis),
+  permissions <em>expirables</em> et liées à une tâche, <em>révocation</em> d'un jeton/délégation, et un vrai
+  <em>credential broker</em> (jetons hachés, rotation, secrets jamais exposés à l'agent).
 </div>
 
 <footer>
-  Agent Access Control Lab — branche <code>main2</code>. Prototype de recherche sécurité (OWASP ASI).
-  État : v0.4 complète (gateway, audit d'exécution, exécuteur réel, transport HTTP, MCP/JSON-RPC, fail-closed).
-  Prochaine phase : v0.5 (identité authentifiée, délégation, permissions à durée limitée, credential broker).
+  Agent Access Control Lab — branche <code>master</code>. Prototype de recherche sécurité (OWASP ASI).
+  État : v0.1→v0.4 complètes ; v0.5 en cours — identité authentifiée ✅.
+  Reste en v0.5 : délégation, permissions expirables, révocation, credential broker.
 </footer>
 
 </div>
