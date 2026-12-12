@@ -175,7 +175,7 @@ impl Gateway {
         &mut self,
         request_id: &RequestId,
         review: ApprovalReview,
-    ) -> Result<GatewayOutcome, GatewayError> {
+    ) -> Result<GatewayResponse, GatewayError> {
         self.approval_manager
             .begin_review(request_id, review)
             .map_err(GatewayError::Approval)?;
@@ -210,7 +210,10 @@ impl Gateway {
             .map_err(GatewayError::Approval)?;
 
         match review.decision() {
-            ApprovalDecision::Reject => Ok(GatewayOutcome::Denied),
+            ApprovalDecision::Reject => Ok(GatewayResponse {
+                request_id: request_id.clone(),
+                outcome: GatewayOutcome::Denied,
+            }),
             ApprovalDecision::Approve => {
                 self.approval_manager
                     .begin_execution(request_id)
@@ -224,7 +227,10 @@ impl Gateway {
                             .mark_executed(request_id)
                             .map_err(GatewayError::Approval)?;
 
-                        Ok(GatewayOutcome::Executed(result))
+                        Ok(GatewayResponse {
+                            request_id: request_id.clone(),
+                            outcome: GatewayOutcome::Executed(result),
+                        })
                     }
                     Err(error) => {
                         let execution_succeeded = match &error {

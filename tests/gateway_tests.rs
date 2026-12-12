@@ -326,8 +326,7 @@ fn human_rejection_prevents_execution() {
         .review_request(&request_id, review)
         .expect("Human rejection should be processed");
 
-    assert_eq!(outcome, GatewayOutcome::Denied);
-
+    assert_eq!(outcome.outcome(), &GatewayOutcome::Denied);
     let contents = fs::read_to_string(&audit_path).expect("Audit log should exist");
 
     let entries: Vec<serde_json::Value> = contents
@@ -375,7 +374,9 @@ fn human_approval_executes_and_audits_tool() {
         .review_request(&request_id, review)
         .expect("Approved request should execute");
 
-    let result = match outcome {
+    assert_eq!(outcome.request_id(), &request_id);
+
+    let result = match outcome.outcome() {
         GatewayOutcome::Executed(result) => result,
         other => panic!("Expected Executed outcome, got {other:?}"),
     };
@@ -570,8 +571,7 @@ fn completed_approval_cannot_be_reviewed_or_executed_again() {
         .review_request(&request_id, first_review)
         .expect("First approval should execute successfully");
 
-    assert!(matches!(outcome, GatewayOutcome::Executed(_)));
-
+    assert!(matches!(outcome.outcome(), GatewayOutcome::Executed(_)));
     // Try submitting another review for the completed request.
     let second_review = create_test_review(ApprovalDecision::Reject);
 
