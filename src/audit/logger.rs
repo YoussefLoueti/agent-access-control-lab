@@ -5,7 +5,8 @@ use std::time::UNIX_EPOCH;
 
 use serde_json::json;
 
-use super::{AuditOutcome, AuditRecord, RegistryRejectionReason};
+use super::{AuditOutcome, AuditRecord, ExecutionStatus, RegistryRejectionReason};
+use crate::approval::ApprovalDecision;
 use crate::authz::{DenialReason, Effect};
 
 /// Appends audit records to a JSONL file.
@@ -52,6 +53,26 @@ impl AuditLogger {
                     "reason": match reason {
                         RegistryRejectionReason::UnknownTool => "unknown_tool",
                         RegistryRejectionReason::UnknownOperation => "unknown_operation",
+                    }
+                })
+            }
+            AuditOutcome::HumanReview(review) => {
+                json!({
+                    "type": "human_review",
+                    "reviewer_id": review.reviewer_id().as_str(),
+                    "decision": match review.decision() {
+                        ApprovalDecision::Approve => "approve",
+                        ApprovalDecision::Reject => "reject",
+                    },
+                    "reason": review.reason().as_str()
+                })
+            }
+            AuditOutcome::Execution(status) => {
+                json!({
+                    "type": "execution",
+                    "status": match status {
+                        ExecutionStatus::Succeeded => "succeeded",
+                        ExecutionStatus::Failed => "failed",
                     }
                 })
             }

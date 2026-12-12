@@ -1,3 +1,4 @@
+use crate::approval::ApprovalReview;
 use crate::authz::Decision;
 
 /// Identifies why a request was rejected by the tool registry.
@@ -12,4 +13,12 @@ pub enum RegistryRejectionReason {
 pub enum AuditOutcome {
     AuthorizationDecision(Decision),
     RegistryRejection(RegistryRejectionReason),
+    HumanReview(ApprovalReview),
+    Execution(ExecutionStatus),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ExecutionStatus {
+    Succeeded,
+    Failed,
 }

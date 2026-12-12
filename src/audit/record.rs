@@ -1,9 +1,10 @@
 use std::time::SystemTime;
 
+use crate::approval::ApprovalReview;
 use crate::authz::{Decision, Operation, RequestId, Tool, ToolRequest};
 use crate::identity::AgentIdentity;
 
-use super::{AuditOutcome, RegistryRejectionReason};
+use super::{AuditOutcome, ExecutionStatus, RegistryRejectionReason};
 
 /// A snapshot of an authorization decision for auditing.
 #[derive(Debug, Clone, PartialEq)]
@@ -38,6 +39,29 @@ impl AuditRecord {
             tool: request.tool().clone(),
             operation: request.operation().clone(),
             outcome: AuditOutcome::RegistryRejection(reason),
+        }
+    }
+
+    /// Creates an audit record from a human review.
+    pub fn from_human_review(request: &ToolRequest, review: &ApprovalReview) -> Self {
+        Self {
+            request_id: request.request_id().clone(),
+            timestamp: request.timestamp(),
+            identity: request.identity().clone(),
+            tool: request.tool().clone(),
+            operation: request.operation().clone(),
+            outcome: AuditOutcome::HumanReview(review.clone()),
+        }
+    }
+
+    pub fn from_execution(request: &ToolRequest, status: ExecutionStatus) -> Self {
+        Self {
+            request_id: request.request_id().clone(),
+            timestamp: request.timestamp(),
+            identity: request.identity().clone(),
+            tool: request.tool().clone(),
+            operation: request.operation().clone(),
+            outcome: AuditOutcome::Execution(status),
         }
     }
 

@@ -1,6 +1,9 @@
 use std::fs;
-use std::time::SystemTime;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use agent_access_control_lab::approval::{
+    ApprovalDecision, ApprovalReview, ReviewReason, ReviewerId,
+};
 use agent_access_control_lab::audit::{AuditLogger, AuditRecord, RegistryRejectionReason};
 use agent_access_control_lab::authz::{Decision, Effect, Operation, RequestId, Tool, ToolRequest};
 use agent_access_control_lab::identity::{AgentId, AgentIdentity, Role};
@@ -37,6 +40,33 @@ fn create_test_record() -> AuditRecord {
     .unwrap();
 
     AuditRecord::from_decision(&request, &decision)
+}
+
+fn create_human_review_record(decision: ApprovalDecision) -> AuditRecord {
+    let identity = AgentIdentity::new(
+        AgentId::new("agent-01").unwrap(),
+        vec![Role::new("analyst").unwrap()],
+    )
+    .unwrap();
+
+    let timestamp = UNIX_EPOCH + Duration::new(1_700_000_000, 123_456_789);
+
+    let request = ToolRequest::new(
+        RequestId::new("req-review-001").unwrap(),
+        timestamp,
+        identity,
+        Tool::new("database").unwrap(),
+        Operation::new("read").unwrap(),
+        serde_json::json!({}),
+    );
+
+    let review = ApprovalReview::new(
+        ReviewerId::new("reviewer-01").unwrap(),
+        decision,
+        ReviewReason::new("Reviewed according to access policy.").unwrap(),
+    );
+
+    AuditRecord::from_human_review(&request, &review)
 }
 
 fn create_registry_rejection_record() -> AuditRecord {
@@ -145,4 +175,55 @@ fn creates_parent_directory_if_it_does_not_exist() {
     assert_eq!(contents.lines().count(), 1);
 
     fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn writes_approval_review_to_jsonl_file() {
+    let path = temporary_file("human-approval");
+    let logger = AuditLogger::new(&path);
+
+    let record = create_human_review_record(ApprovalDecision::Approve);
+
+    logger.append(&record).unwrap();
+
+    let contents = fs::read_to_string(&path).unwrap();
+    let parsed: serde_json::Value = serde_json::from_str(contents.trim()).unwrap();
+
+    assert_eq!(parsed["request_id"], "req-review-001");
+    assert_eq!(parsed["outcome"]["type"], "human_review");
+    assert_eq!(parsed["outcome"]["reviewer_id"], "reviewer-01");
+    assert_eq!(parsed["outcome"]["decision"], "approve");
+    assert_eq!(
+        parsed["outcome"]["reason"],
+        "Reviewed according to access policy."
+    );
+
+    fs::remove_file(path).unwrap();
+}
+
+#[test]
+fn writes_rejection_review_and_preserves_original_timestamp() {
+    let path = temporary_file("human-rejection");
+    let logger = AuditLogger::new(&path);
+
+    let record = create_human_review_record(ApprovalDecision::Reject);
+
+    logger.append(&record).unwrap();
+
+    let contents = fs::read_to_string(&path).unwrap();
+    let parsed: serde_json::Value = serde_json::from_str(contents.trim()).unwrap();
+
+    assert_eq!(parsed["outcome"]["decision"], "reject");
+    assert_eq!(parsed["timestamp"]["unix_seconds"], 1_700_000_000);
+    assert_eq!(
+        parsed["timestamp"]["subsec_nanos"].as_u64(),
+        Some(
+            record
+                .timestamp()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .subsec_nanos() as u64
+        )
+    );
+    fs::remove_file(path).unwrap();
 }
