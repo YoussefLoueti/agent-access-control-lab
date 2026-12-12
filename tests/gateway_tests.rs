@@ -140,25 +140,6 @@ fn allow_decision_executes_tool_and_records_audit() {
     fs::remove_file(audit_path).expect("Test audit file should be removable");
 }
 
-///
-/*
-fn create_request_with_role(role_name: &str) -> ToolRequest {
-    let identity = AgentIdentity::new(
-        AgentId::new("test-agent").expect("Valid agent ID"),
-        vec![Role::new(role_name).expect("Valid role")],
-    )
-    .expect("Valid identity");
-
-    ToolRequest::new(
-        RequestId::new("gateway-request-002").expect("Valid request ID"),
-        SystemTime::now(),
-        identity,
-        Tool::new("database").expect("Valid tool"),
-        Operation::new("read").expect("Valid operation"),
-        json!({"table": "users"}),
-    )
-}*/
-
 fn create_request_for_unknown_tool() -> ToolRequest {
     let identity = AgentIdentity::new(
         AgentId::new("test-agent").expect("Valid agent ID"),
