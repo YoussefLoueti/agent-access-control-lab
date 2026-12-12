@@ -100,7 +100,6 @@ impl Gateway {
 
     /// Processes untrusted input using a trusted agent identity.
     /// authorization, auditing, and decision routing.
-
     pub fn process_request(
         &mut self,
         incoming_request: IncomingToolRequest,
