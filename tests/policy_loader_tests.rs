@@ -200,7 +200,7 @@ fn loads_expected_rules_and_effects() {
 
     let policy = loaded.policy();
 
-    assert_eq!(policy.len(), 3);
+    assert_eq!(policy.len(), 4);
 
     let rules = policy.rules();
 
@@ -216,6 +216,13 @@ fn loads_expected_rules_and_effects() {
     assert_eq!(rules[2].id().as_str(), "rule-003");
     assert_eq!(rules[2].role().as_str(), "administrator");
     assert_eq!(rules[2].effect(), Effect::RequireApproval);
+
+    // v0.5: only administrators may revoke credentials.
+    assert_eq!(rules[3].id().as_str(), "rule-004");
+    assert_eq!(rules[3].role().as_str(), "administrator");
+    assert_eq!(rules[3].tool().as_str(), "credentials");
+    assert_eq!(rules[3].operation().as_str(), "revoke");
+    assert_eq!(rules[3].effect(), Effect::Allow);
 }
 
 #[test]
@@ -266,5 +273,6 @@ fn loads_policy_from_json_file() {
     let loaded = PolicyLoader::load_file(&path).expect("policy.json should load successfully");
 
     assert_eq!(loaded.metadata().policy_id(), "enterprise-agent-access");
-    assert_eq!(loaded.policy().len(), 3);
+    assert_eq!(loaded.policy().len(), 4);
+    assert_eq!(loaded.metadata().revision(), 2);
 }

@@ -34,9 +34,11 @@ use agent_access_control_lab::authz::{
 use agent_access_control_lab::gateway::{
     ApprovalResponse, GatewayError, GatewayOutcome, handle_request,
 };
-use agent_access_control_lab::identity::{AgentIdentity, AuthError, CredentialStore};
+use agent_access_control_lab::identity::{AgentIdentity, AuthError, CredentialStore, RevocationList};
 use agent_access_control_lab::policy::{LoadedPolicy, PolicyLoader};
-use agent_access_control_lab::tools::{FileToolExecutor, ToolRegistry};
+use agent_access_control_lab::tools::{
+    ExecutionError, ExecutionResult, FileToolExecutor, RevocationExecutor, ToolExecutor, ToolRegistry,
+};
 
 // Resolved from the package directory at build time so the server works
 // regardless of the current working directory it is launched from.
@@ -44,15 +46,18 @@ const POLICY_PATH: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/policy.json");
 const AUDIT_PATH: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/audit/demo.jsonl");
 const DATA_PATH: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/data/database.json");
 const CREDENTIALS_PATH: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/credentials.json");
+const REVOCATIONS_PATH: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/state/revocations.jsonl");
 const ADDR: &str = "127.0.0.1:3002";
 
-/// Shared, read-only application state. All components are immutable at the
-/// request boundary (the logger only appends), so no lock is needed.
+/// Shared application state. Everything is immutable at the request boundary
+/// except the revocation list, which guards its own lock, and the logger,
+/// which only appends.
 struct AppState {
     credentials: CredentialStore,
+    revocations: Arc<RevocationList>,
     policy: LoadedPolicy,
     registry: ToolRegistry,
-    executor: FileToolExecutor,
+    executor: AppExecutor,
     logger: AuditLogger,
     audit_path: String,
 }
@@ -72,22 +77,37 @@ async fn main() {
         Err(error) => fatal(&format!("cannot load credentials {CREDENTIALS_PATH}: {error:?}")),
     };
 
+    // Fail closed: a revocation list that cannot be read could resurrect
+    // revoked credentials, so the gateway refuses to start.
+    let revocations = match RevocationList::load(REVOCATIONS_PATH) {
+        Ok(revocations) => Arc::new(revocations),
+        Err(error) => fatal(&format!("cannot load revocations {REVOCATIONS_PATH}: {error:?}")),
+    };
+
     let mut registry = ToolRegistry::new();
-    if let Err(error) = registry.register(
-        Tool::new("database").unwrap(),
-        [
-            Operation::new("read").unwrap(),
-            Operation::new("delete").unwrap(),
-        ],
-    ) {
-        fatal(&format!("tool registration failed: {error:?}"));
+    let tools = [
+        ("database", vec!["read", "delete"]),
+        // Revocation is itself a mediated, audited tool call.
+        ("credentials", vec!["revoke"]),
+    ];
+    for (tool, operations) in tools {
+        if let Err(error) = registry.register(
+            Tool::new(tool).unwrap(),
+            operations.into_iter().map(|operation| Operation::new(operation).unwrap()),
+        ) {
+            fatal(&format!("tool registration failed: {error:?}"));
+        }
     }
 
     let state = Arc::new(AppState {
         credentials,
+        revocations: Arc::clone(&revocations),
         policy,
         registry,
-        executor: FileToolExecutor::new(DATA_PATH),
+        executor: AppExecutor {
+            database: FileToolExecutor::new(DATA_PATH),
+            credentials: RevocationExecutor::new(revocations),
+        },
         logger: AuditLogger::new(AUDIT_PATH),
         audit_path: AUDIT_PATH.to_owned(),
     });
@@ -98,6 +118,7 @@ async fn main() {
         .route("/authorize", post(authorize))
         .route("/audit", get(audit))
         .route("/policy", get(policy_view))
+        .route("/revocations", get(revocations_view))
         .route("/mcp", post(mcp))
         .with_state(state);
 
@@ -209,16 +230,41 @@ async fn authorize(
     Json(AuthorizeResponse::from_outcome(outcome).with_identity(&identity))
 }
 
-/// Authenticates a bearer token. A failure is written to the audit trail —
-/// a refused credential is a security signal (forged or leaked token, brute
-/// force) — and the request is refused either way.
+/// Routes an authorized request to the executor of its tool.
+struct AppExecutor {
+    database: FileToolExecutor,
+    credentials: RevocationExecutor,
+}
+
+impl ToolExecutor for AppExecutor {
+    fn execute(&self, request: &ToolRequest) -> Result<ExecutionResult, ExecutionError> {
+        match request.tool().as_str() {
+            "credentials" => self.credentials.execute(request),
+            _ => self.database.execute(request),
+        }
+    }
+}
+
+/// Lists revocations (kind, target, when, by whom). Contains no secrets.
+async fn revocations_view(State(state): State<Arc<AppState>>) -> Json<Value> {
+    Json(json!(state.revocations.list()))
+}
+
+/// Authenticates a bearer token, then checks it against the revocation list.
+/// A failure is written to the audit trail — a refused credential is a
+/// security signal (forged, leaked, expired or revoked token, brute force) —
+/// and the request is refused either way.
 fn authenticate(
     state: &AppState,
     token: &str,
     tool: &str,
     operation: &str,
 ) -> Result<AgentIdentity, &'static str> {
-    state.credentials.authenticate(token).map_err(|error| {
+    let checked = state.credentials.authenticate(token).and_then(|identity| {
+        state.revocations.check(&identity)?;
+        Ok(identity)
+    });
+    checked.map_err(|error| {
         let reason = auth_str(error);
         // Already refusing; a failed audit write must not turn into access.
         if let Err(io_error) = state.logger.append_auth_failure(tool, operation, reason) {
@@ -233,6 +279,7 @@ fn auth_str(error: AuthError) -> &'static str {
         AuthError::MissingToken => "missing_token",
         AuthError::UnknownToken => "unknown_token",
         AuthError::ExpiredToken => "expired_token",
+        AuthError::RevokedToken => "revoked_token",
     }
 }
 
@@ -265,6 +312,8 @@ struct AuthorizeResponse {
     roles: Vec<String>,
     /// Human user the agent acts for (delegation), if any.
     on_behalf_of: Option<String>,
+    /// Which credential proved the identity (non-secret id).
+    credential_id: Option<String>,
     /// Task the credential is bound to, its scope and its expiry (Unix s).
     task: Option<String>,
     scope: Option<Vec<String>>,
@@ -286,6 +335,7 @@ impl AuthorizeResponse {
             agent_id: None,
             roles: Vec::new(),
             on_behalf_of: None,
+            credential_id: None,
             task: None,
             scope: None,
             expires_at: None,
@@ -315,6 +365,7 @@ impl AuthorizeResponse {
         self.agent_id = Some(identity.id().as_str().to_owned());
         self.roles = identity.roles().iter().map(|role| role.as_str().to_owned()).collect();
         self.on_behalf_of = identity.on_behalf_of().map(|user| user.as_str().to_owned());
+        self.credential_id = identity.credential_id().map(str::to_owned);
         self.task = identity.task().map(str::to_owned);
         self.scope = identity.scope().map(<[String]>::to_vec);
         self.expires_at = identity
@@ -429,7 +480,16 @@ fn tools_list() -> Value {
     json!({
         "tools": [
             { "name": "database.read", "description": "Read rows from a table", "inputSchema": schema },
-            { "name": "database.delete", "description": "Delete a table", "inputSchema": schema }
+            { "name": "database.delete", "description": "Delete a table", "inputSchema": schema },
+            { "name": "credentials.revoke", "description": "Revoke a credential, an agent or a user's delegations",
+              "inputSchema": {
+                "type": "object",
+                "properties": {
+                  "kind": { "type": "string", "enum": ["credential", "agent", "user"] },
+                  "target": { "type": "string" }
+                },
+                "required": ["kind", "target"]
+              } }
         ]
     })
 }

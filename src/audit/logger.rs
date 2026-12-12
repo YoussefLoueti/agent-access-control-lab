@@ -34,6 +34,7 @@ impl AuditLogger {
                     .map(|role| role.as_str())
                     .collect::<Vec<_>>(),
                 // The human user the agent acted for (null = acting on its own).
+                "credential_id": record.identity().credential_id(),
                 "on_behalf_of": record.identity().on_behalf_of().map(|user| user.as_str()),
                 // Task binding of the credential (null = not task-bound).
                 "task": record.identity().task(),

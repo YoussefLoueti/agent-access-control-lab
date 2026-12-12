@@ -83,6 +83,10 @@
   .btn{width:100%;margin-top:14px;padding:9px 14px;border-radius:var(--r-md);border:1px solid transparent;font-size:14px;font-weight:500;cursor:pointer;
     background:var(--primary);color:#fff;display:flex;align-items:center;justify-content:center;gap:8px;transition:background .12s}
   .btn:hover{background:var(--primary-h)} .btn:disabled{opacity:.6;cursor:wait}
+  .btn.danger{background:transparent;border-color:rgba(229,72,77,.5);color:var(--bad)}
+  .btn.danger:hover{background:rgba(229,72,77,.1)}
+  select.in{font-family:var(--sans);appearance:none;cursor:pointer}
+  .note code{font-family:var(--mono);font-size:11px;color:var(--ink2)}
   .kbd{font-family:var(--mono);font-size:11px;padding:1px 5px;border-radius:4px;background:rgba(255,255,255,.16)}
 
   /* identity */
@@ -247,6 +251,25 @@
   <section class="card">
     <div class="eyebrow">Décision</div>
     <div id="dec" class="empty">Envoie une requête pour voir la décision.</div>
+  </section>
+
+  <section class="card">
+    <div class="eyebrow">Révocation <span class="n">credentials.revoke</span></div>
+    <div class="scen" style="margin-top:0">
+      <button class="chip" data-r="user:alice">délégations d'Alice</button>
+      <button class="chip" data-r="credential:cred-bob-triage">jeton tâche Bob</button>
+      <button class="chip" data-r="agent:soc-analyst-agent">agent analyste</button>
+    </div>
+    <div class="row2" style="margin-top:4px">
+      <div><label class="f" for="rkind">Cible</label>
+        <select class="in" id="rkind"><option value="credential">credential</option><option value="user">utilisateur</option><option value="agent">agent</option></select></div>
+      <div><label class="f" for="rtarget">Identifiant</label><input class="in" id="rtarget" placeholder="cred-…"></div>
+    </div>
+    <label class="f" for="rtoken">Jeton du révocateur (administrateur)</label>
+    <input class="in" id="rtoken" type="password" autocomplete="off" value="tok-admin">
+    <button class="btn danger" id="revoke">Révoquer maintenant</button>
+    <div class="note">Effet immédiat, persisté, audité. Révoquer <code>soc-admin-agent</code> ou <code>cred-admin</code> révoque aussi le révocateur.</div>
+    <div class="feed" id="revs" style="margin-top:10px;max-height:110px"><span class="empty">aucune révocation</span></div>
   </section>
 
   <section class="card">
@@ -609,7 +632,7 @@ function showIdentity(d){
   } else {
     av.className = 'avatar bad'; av.textContent = '!';
     $('who').textContent = 'Non authentifié';
-    $('whoSub').textContent = { missing_token:'aucun jeton présenté', expired_token:'jeton expiré', unknown_token:'jeton inconnu' }[d.denial_reason] || 'refusé';
+    $('whoSub').textContent = { missing_token:'aucun jeton présenté', expired_token:'jeton expiré', unknown_token:'jeton inconnu', revoked_token:'jeton révoqué' }[d.denial_reason] || 'refusé';
     roles.innerHTML = '';
     $('identNote').textContent = "Aucune identité : la requête est refusée avant même d'atteindre la politique.";
   }
@@ -639,7 +662,7 @@ setInterval(tickTtl, 1000);
 
 const REASON = {
   out_of_scope:'hors du périmètre de la tâche', expired_token:'jeton expiré', unknown_token:'jeton inconnu',
-  missing_token:'aucun jeton', explicit_deny:'règle Deny', no_matching_rule:'aucune règle (default-deny)',
+  missing_token:'aucun jeton', revoked_token:'révoqué', explicit_deny:'règle Deny', no_matching_rule:'aucune règle (default-deny)',
   unknown_tool:'outil non enregistré', unknown_operation:'opération non enregistrée',
 };
 function showDecision(d){
@@ -720,6 +743,32 @@ async function loadPolicy(){
   } catch { $('rules').textContent = 'indisponible'; }
 }
 
+/* ============ revocation ============ */
+document.querySelectorAll('[data-r]').forEach(b => b.addEventListener('click', () => {
+  const [kind, id] = b.dataset.r.split(':');
+  $('rkind').value = kind; $('rtarget').value = id;
+}));
+$('revoke').addEventListener('click', async () => {
+  const kind = $('rkind').value, target = $('rtarget').value.trim();
+  if (!target){ toast('Indique un identifiant à révoquer'); return; }
+  const body = { token:$('rtoken').value, tool:'credentials', operation:'revoke',
+                 arguments:{ kind, target }, approve:false };
+  try {
+    const d = await (await fetch('/authorize', { method:'POST', headers:{'content-type':'application/json'}, body:JSON.stringify(body) })).json();
+    last = d; showIdentity(d); showDecision(d); play(d); loadAudit(true); loadRevocations();
+    toast(d.executed ? (d.output?.already_revoked ? 'Déjà révoqué' : `Révoqué : ${kind} ${target}`) : 'Révocation refusée');
+  } catch (e) { toast('Serveur injoignable'); }
+});
+async function loadRevocations(){
+  try {
+    const list = await (await fetch('/revocations')).json();
+    $('revs').innerHTML = list.length ? list.slice().reverse().map(r =>
+      `<div class="ev"><span class="t">${esc(new Date(r.revoked_at * 1000).toLocaleTimeString('fr-FR'))}</span>` +
+      `<span class="w">${esc(r.kind)} · ${esc(r.target)}</span><span class="s bad">révoqué</span></div>`).join('')
+      : '<span class="empty">aucune révocation</span>';
+  } catch {}
+}
+
 let timer = null;
 function setAuto(on){ clearInterval(timer); if (on) timer = setInterval(() => loadAudit(true), 2000); }
 $('auto').addEventListener('change', e => setAuto(e.target.checked));
@@ -748,7 +797,7 @@ addEventListener('resize', () => {
   fitLayout(); goView('front');
 });
 
-loadPolicy(); loadAudit(false); setAuto(true);
+loadPolicy(); loadAudit(false); loadRevocations(); setAuto(true);
 </script>
 <script>
 // If the module never ran (CDN blocked), explain why instead of a blank page.

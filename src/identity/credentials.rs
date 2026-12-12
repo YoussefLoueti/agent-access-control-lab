@@ -40,6 +40,7 @@ impl CredentialStore {
 
         let users = parse_users(config.users)?;
         let mut by_token = HashMap::new();
+        let mut ids = std::collections::HashSet::new();
 
         for (index, entry) in config.credentials.into_iter().enumerate() {
             let position = index + 1;
@@ -72,6 +73,14 @@ impl CredentialStore {
                     reason: format!("{error:?}"),
                 }
             })?;
+
+            if let Some(id) = entry.id {
+                let id = id.trim().to_owned();
+                if id.is_empty() || !ids.insert(id.clone()) {
+                    return Err(CredentialError::InvalidCredentialId { position });
+                }
+                identity = identity.with_credential_id(id);
+            }
 
             if let Some(user_id) = entry.on_behalf_of {
                 identity = delegate(identity, &user_id, &users, position)?;
@@ -249,6 +258,8 @@ pub enum CredentialError {
     /// A scope must be a non-empty list of `tool.operation` entries.
     InvalidScope { position: usize, entry: String },
     EmptyTask { position: usize },
+    /// A credential id must be non-empty and unique.
+    InvalidCredentialId { position: usize },
     NoCredentials,
 }
 
@@ -273,6 +284,8 @@ pub enum AuthError {
     UnknownToken,
     /// The token was valid but its lifetime is over.
     ExpiredToken,
+    /// The credential, its agent or its delegation has been revoked.
+    RevokedToken,
 }
 
 #[derive(Deserialize)]
@@ -293,6 +306,9 @@ struct UserConfig {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct CredentialConfig {
+    /// Stable, non-secret id used to revoke this credential and in the audit.
+    #[serde(default)]
+    id: Option<String>,
     token: String,
     agent_id: String,
     roles: Vec<String>,

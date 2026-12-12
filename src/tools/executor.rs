@@ -50,6 +50,10 @@ pub enum ExecutionError {
     InvalidTableArgument,
     TableNotFound,
     DataStoreUnavailable,
+    /// An argument has the wrong shape or value (e.g. an unknown revocation kind).
+    InvalidArgument,
+    /// The action took effect but could not be persisted.
+    PersistenceFailed,
 }
 
 /// A component that executes an authorized tool request.

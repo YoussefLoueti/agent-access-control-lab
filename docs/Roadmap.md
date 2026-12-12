@@ -43,7 +43,7 @@
   - [x] Human user identity model (`UserId`, `UserIdentity`; a user's roles cap any agent acting for them)
   - [x] User-to-agent delegation model (`on_behalf_of` in credentials; no escalation beyond the user, checked at load; delegating user audited)
   - [x] Task-scoped and expiring permissions (`task`, `scope`, `ttl_seconds` per credential; out-of-scope denied and audited by the gateway; expired tokens refused at authentication)
-  - [ ] Delegation revocation handling
+  - [x] Delegation revocation handling (revoke a credential, an agent or a user's delegations via the mediated `credentials.revoke` tool; immediate, persisted, audited; checked at authentication)
   - [ ] Credential broker and secure credential handling
   - [ ] Policy versioning and controlled policy updates
 

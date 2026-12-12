@@ -57,6 +57,7 @@ pub struct AgentIdentity {
     task: Option<String>,
     scope: Option<Vec<String>>,
     expires_at: Option<SystemTime>,
+    credential_id: Option<String>,
 }
 
 impl AgentIdentity {
@@ -76,7 +77,19 @@ impl AgentIdentity {
             task: None,
             scope: None,
             expires_at: None,
+            credential_id: None,
         })
+    }
+
+    /// Records which credential proved this identity (so it can be revoked
+    /// precisely, and traced in the audit).
+    pub fn with_credential_id(mut self, id: impl Into<String>) -> Self {
+        self.credential_id = Some(id.into());
+        self
+    }
+
+    pub fn credential_id(&self) -> Option<&str> {
+        self.credential_id.as_deref()
     }
 
     /// Labels the task this identity was issued for (audit traceability).

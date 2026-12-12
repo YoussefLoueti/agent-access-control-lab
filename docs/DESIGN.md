@@ -93,6 +93,8 @@ Tinted fills use the same hue at low alpha: background `0.08`, border `0.35`
 | Chip (scenario) | `--s1`, hairline, pill radius |
 | Input | `--s1`, hairline, mono text; focus = `--primary` border + 3px ring at 22% alpha |
 | Secret input (token) | `type=password`, explicit "voir/masquer" button, `autocomplete=off` |
+| Danger button (revoke) | Transparent, `--bad` text, `--bad` border at 50%; hover fills `--bad` at 10%. Reserved for irreversible actions |
+| Revocation list | Same rows as the audit feed; status always `--bad` "révoqué" |
 | Switch | 32×18 track, `--hair2` off, `--primary` on |
 | Badge (decision) | Pill with a leading dot in `currentColor`; tinted by semantic colour |
 | Metric grid | 3 columns separated by 1px hairline gaps; value coloured by semantic |

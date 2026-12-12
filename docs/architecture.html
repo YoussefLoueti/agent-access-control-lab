@@ -102,7 +102,9 @@
 <div class="tree"><span class="dir">agent-access-control-lab/</span>
 ├─ Cargo.toml                 <span class="cmt"># manifeste du crate + dépendances</span>
 ├─ policy.json                <span class="cmt"># la politique d'autorisation (règles)</span>
-├─ credentials.json           <span class="cmt"># v0.5 : humains + jetons → identité (agent, rôles, mandant)</span>
+├─ credentials.json           <span class="cmt"># v0.5 : humains + jetons → identité (agent, rôles, mandant, tâche)</span>
+├─ <span class="dir">state/</span>
+│  └─ revocations.jsonl       <span class="cmt"># v0.5 : révocations persistées (créé à la 1re révocation, ignoré par git)</span>
 ├─ README.md
 ├─ <span class="dir">data/</span>
 │  └─ database.json           <span class="cmt"># magasin de données réel (alerts/users/incidents)</span>
@@ -135,7 +137,8 @@
     <tr><th>Fichier</th><th>Responsabilité</th></tr>
     <tr><td><code>agent.rs</code></td><td>Types <code>Role</code>, <code>AgentId</code>, <code>AgentIdentity</code> — validés (pas de chaîne vide/invalide).</td></tr>
     <tr><td><code>user.rs</code></td><td><strong>v0.5.</strong> <code>UserId</code>, <code>UserIdentity</code> : l'humain (ex. Alice) et ses rôles. Ses rôles sont le <em>plafond</em> de tout agent qui agit pour lui.</td></tr>
-    <tr><td><code>credentials.rs</code></td><td><strong>v0.5.</strong> <code>CredentialStore</code> : charge et valide <code>credentials.json</code> (humains + jetons), vérifie qu'aucune délégation ne dépasse son humain, puis <code>authenticate(jeton)</code> renvoie l'identité prouvée — ou <code>AuthError</code> (<code>MissingToken</code> / <code>UnknownToken</code>).</td></tr>
+    <tr><td><code>credentials.rs</code></td><td><strong>v0.5.</strong> <code>CredentialStore</code> : charge et valide <code>credentials.json</code> (humains + jetons), vérifie qu'aucune délégation ne dépasse son humain, puis <code>authenticate(jeton)</code> renvoie l'identité prouvée — ou <code>AuthError</code> (<code>MissingToken</code> / <code>UnknownToken</code> / <code>ExpiredToken</code>).</td></tr>
+    <tr><td><code>revocation.rs</code></td><td><strong>v0.5.</strong> <code>RevocationList</code> : la liste des révocations (credential, agent ou utilisateur), vérifiée à chaque authentification (<code>RevokedToken</code>) et persistée en JSONL.</td></tr>
     <tr><td><code>mod.rs</code></td><td>Expose les types du module.</td></tr>
   </table>
 </div>
@@ -169,6 +172,7 @@
     <tr><td><code>registry.rs</code></td><td><code>ToolRegistry</code> : la liste des outils/opérations connus. Inconnu → refus (étape 2).</td></tr>
     <tr><td><code>executor.rs</code></td><td>Le trait <code>ToolExecutor</code> + <code>MockToolExecutor</code> (fausses données) + <code>ExecutionResult</code> / <code>ExecutionError</code>.</td></tr>
     <tr><td><code>file_executor.rs</code></td><td><code>FileToolExecutor</code> : le <strong>vrai</strong> exécuteur, lit/écrit <code>data/database.json</code>.</td></tr>
+    <tr><td><code>revocation_executor.rs</code></td><td><strong>v0.5.</strong> <code>RevocationExecutor</code> : exécute l'outil <code>credentials.revoke</code> — seulement après la gateway (authentification, politique, audit).</td></tr>
     <tr><td><code>mod.rs</code></td><td>Expose les types du module.</td></tr>
   </table>
 </div>
@@ -301,16 +305,26 @@ Choisis un agent (<span class="pill allow">Analyste</span>, <span class="pill ap
 <span class="pill deny">Jeton forgé</span>, <span class="pill deny">Sans jeton</span>), un scénario, puis <em>Envoyer</em> (ou <code>Ctrl + Entrée</code>).</p>
 <p class="muted">Jetons de démo (fichier <code>credentials.json</code>) :</p>
 <table>
-  <tr><th>Jeton</th><th>Agent</th><th>Rôles</th><th>Pour le compte de</th></tr>
-  <tr><td><code>tok-analyst</code></td><td>soc-analyst-agent</td><td>analyst</td><td>— (agit pour lui-même)</td></tr>
-  <tr><td><code>tok-admin</code></td><td>soc-admin-agent</td><td>administrator</td><td>—</td></tr>
-  <tr><td><code>tok-admin-for-alice</code></td><td>soc-admin-agent</td><td>analyst</td><td>alice (analyst)</td></tr>
-  <tr><td><code>tok-admin-for-bob</code></td><td>soc-admin-agent</td><td>administrator</td><td>bob (administrator, analyst)</td></tr>
-  <tr><td><code>tok-bob-triage</code></td><td>soc-admin-agent</td><td>administrator, analyst</td><td>bob — tâche <code>triage-incident-42</code>, périmètre <code>database.read</code>, <strong>1 h</strong></td></tr>
-  <tr><td><code>tok-bob-quick</code></td><td>soc-admin-agent</td><td>analyst</td><td>bob — tâche <code>quick-lookup</code>, périmètre <code>database.read</code>, <strong>2 min</strong></td></tr>
+  <tr><th>Jeton <span class="muted">(id)</span></th><th>Agent</th><th>Rôles</th><th>Pour le compte de</th></tr>
+  <tr><td><code>tok-analyst</code> <span class="muted">(cred-analyst)</span></td><td>soc-analyst-agent</td><td>analyst</td><td>— (agit pour lui-même)</td></tr>
+  <tr><td><code>tok-admin</code> <span class="muted">(cred-admin)</span></td><td>soc-admin-agent</td><td>administrator</td><td>—</td></tr>
+  <tr><td><code>tok-admin-for-alice</code> <span class="muted">(cred-admin-for-alice)</span></td><td>soc-admin-agent</td><td>analyst</td><td>alice (analyst)</td></tr>
+  <tr><td><code>tok-admin-for-bob</code> <span class="muted">(cred-admin-for-bob)</span></td><td>soc-admin-agent</td><td>administrator</td><td>bob (administrator, analyst)</td></tr>
+  <tr><td><code>tok-bob-triage</code> <span class="muted">(cred-bob-triage)</span></td><td>soc-admin-agent</td><td>administrator, analyst</td><td>bob — tâche <code>triage-incident-42</code>, périmètre <code>database.read</code>, <strong>1 h</strong></td></tr>
+  <tr><td><code>tok-bob-quick</code> <span class="muted">(cred-bob-quick)</span></td><td>soc-admin-agent</td><td>analyst</td><td>bob — tâche <code>quick-lookup</code>, périmètre <code>database.read</code>, <strong>2 min</strong></td></tr>
 </table>
+<p class="muted">Révoquer depuis la console : panneau <em>Révocation</em> (colonne de droite), avec le jeton d'un administrateur.
+Pour remettre la démo à zéro : arrêter le serveur puis supprimer <code>state/revocations.jsonl</code>.</p>
 <p class="muted">L'apparence de la console (couleurs, typographie, composants, scène 3D) suit
 <code>docs/DESIGN.md</code> : toute nouvelle interface doit en reprendre les valeurs.</p>
+
+<h3>Révoquer en ligne de commande</h3>
+<pre><code>curl -X POST http://127.0.0.1:3002/authorize \
+  -H "content-type: application/json" \
+  --data '{"token":"tok-admin","tool":"credentials","operation":"revoke",
+           "arguments":{"kind":"user","target":"alice"}}'
+
+curl http://127.0.0.1:3002/revocations   # la liste (sans aucun secret)</code></pre>
 
 <h3>Appeler l'endpoint MCP / JSON-RPC directement</h3>
 <p>Lister les outils&nbsp;:</p>
@@ -347,7 +361,7 @@ la raison et la règle — l'outil n'est jamais appelé. Un jeton absent ou inco
 <div class="note">
   <strong>Honnêteté sur les limites :</strong> les jetons sont en clair dans un fichier local (pas encore de hachage ni de rotation),
   l'approbation humaine est un prototype, l'audit est un fichier JSONL local (pas un stockage central inviolable),
-  et le déploiement est mono-nœud. Révocation, credential broker et versioning de la politique restent à faire (v0.5).
+  et le déploiement est mono-nœud. Credential broker et versioning contrôlé de la politique restent à faire (v0.5).
 </div>
 
 <h2>8. v0.5 — L'identité authentifiée (le concept)</h2>
@@ -503,16 +517,62 @@ la carte Identité affiche « pour le compte de alice », et la suppression est 
 compte à rebours. <em>lire alerts</em> passe ; <em>supprimer alerts</em> est bloqué à l'étape Policy avec le motif
 « hors du périmètre de la tâche ». <em>Tâche · 2 min</em> : attends que le compteur passe à « expiré » puis renvoie → refus à l'étape Auth.</p>
 
+<h2>11. v0.5 — La révocation (le concept)</h2>
+<p>
+  <strong>Le problème qu'on corrige.</strong> Une expiration protège <em>à terme</em>. Mais quand un SOC détecte
+  qu'un jeton a fuité, qu'un agent est compromis (prompt injection) ou qu'Alice quitte l'entreprise, attendre
+  l'expiration n'est pas acceptable : il faut <strong>couper maintenant</strong>, sans redémarrer ni éditer de fichier.
+</p>
+
+<p><strong>Trois cibles possibles</strong>, selon l'incident&nbsp;:</p>
+<table>
+  <tr><th>Cible</th><th>Ce qui est coupé</th><th>Scénario SOC</th></tr>
+  <tr><td><code>credential</code> (ex. <code>cred-bob-triage</code>)</td><td>Ce jeton-là seulement</td><td>Un jeton a fuité dans des logs</td></tr>
+  <tr><td><code>user</code> (ex. <code>alice</code>)</td><td>Toutes les délégations qui agissent pour cet humain</td><td>Alice quitte l'entreprise ou retire son consentement</td></tr>
+  <tr><td><code>agent</code> (ex. <code>soc-analyst-agent</code>)</td><td>Tous les jetons de cet agent, pour tout le monde</td><td>L'agent est compromis</td></tr>
+</table>
+<p class="muted">On révoque par <em>identifiant</em> (<code>cred-…</code>), jamais en recopiant le jeton : un secret ne doit pas se retrouver dans un deuxième fichier.</p>
+
+<p><strong>Le parcours d'une révocation</strong> — elle est elle-même un appel d'outil contrôlé&nbsp;:</p>
+<ol>
+  <li>Un administrateur envoie <code>credentials.revoke</code> avec <code>{"kind":"user","target":"alice"}</code> et <em>son</em> jeton.</li>
+  <li>La gateway fait tout son travail : authentification, registre, politique (<code>rule-004</code> : seul <code>administrator</code> peut révoquer), audit de la décision.</li>
+  <li><code>RevocationExecutor</code> ajoute la révocation <strong>en mémoire d'abord</strong> (effet immédiat), puis l'écrit dans <code>state/revocations.jsonl</code>, avec qui l'a faite et quand.</li>
+  <li>À la requête suivante, l'authentification consulte la liste : le jeton d'Alice est refusé avec le motif <code>revoked_token</code>, et ce refus est audité.</li>
+</ol>
+
+<div class="pipe">
+  <div class="stage"><div class="n">Avant</div><div class="t">Admin ↦ Alice, lecture</div><div class="d"><span class="pill allow">Allow</span></div></div>
+  <div class="stage"><div class="n">Révocation</div><div class="t">user · alice</div><div class="d">Par <code>soc-admin-agent</code>, autorisé par rule-004, audité.</div></div>
+  <div class="stage"><div class="n">Après</div><div class="t">Même jeton, même requête</div><div class="d"><span class="pill deny">refusé</span> à l'étape Auth : <code>revoked_token</code>.</div></div>
+</div>
+
+<table>
+  <tr><th>Choix de conception</th><th>Pourquoi</th></tr>
+  <tr><td>La révocation passe par la <strong>gateway</strong></td><td>Révoquer est un pouvoir : il doit être autorisé et tracé comme le reste. Un analyste qui tente de révoquer est refusé et audité (testé) — sinon n'importe qui pourrait couper tout le monde (déni de service).</td></tr>
+  <tr><td><strong>Persistée</strong>, et fail-closed au démarrage</td><td>Un redémarrage ne doit jamais « dé-révoquer ». Fichier illisible ou corrompu → le serveur refuse de démarrer.</td></tr>
+  <tr><td>Mémoire d'abord, disque ensuite</td><td>L'effet est immédiat même si l'écriture échoue ; l'échec est alors remonté (<code>PersistenceFailed</code>) et audité comme un échec d'exécution, pour qu'on sache qu'elle ne survivra pas à un redémarrage.</td></tr>
+  <tr><td>Vérifiée à <strong>l'authentification</strong></td><td>Comme l'expiration : un jeton révoqué n'a plus d'identité, rien en aval ne peut l'utiliser.</td></tr>
+  <tr><td>Révocation <strong>définitive</strong></td><td>Pas d'« annuler » dans le prototype : réactiver un accès doit être une décision délibérée (nouveau jeton), pas un clic. Pour une démo : supprimer le fichier, serveur arrêté.</td></tr>
+  <tr><td>La politique change → <strong>révision 2</strong></td><td>Ajouter <code>rule-004</code> a fait passer <code>policy.json</code> en révision 2 : toute modification de la politique doit être visible.</td></tr>
+</table>
+
 <div class="note">
-  <strong>Ce qui reste dans v0.5 :</strong> <em>révocation</em> d'un jeton ou d'une délégation sans redémarrer,
-  un vrai <em>credential broker</em> (jetons hachés, émission à la demande, rotation, secrets jamais exposés à l'agent)
-  et le <em>versioning</em> contrôlé de la politique.
+  <strong>Attention (voulu) :</strong> révoquer l'agent <code>soc-admin-agent</code> ou le credential <code>cred-admin</code> coupe aussi
+  le jeton qui sert à révoquer. C'est le comportement attendu d'un agent compromis — mais en démo, on peut s'enfermer dehors.
+</div>
+
+<div class="note">
+  <strong>Ce qui reste dans v0.5 :</strong> un vrai <em>credential broker</em> (jetons hachés, émission à la demande avec
+  échéance absolue, rotation, secrets jamais exposés à l'agent) et le <em>versioning contrôlé</em> de la politique
+  (rechargement sans redémarrage, historique des révisions, refus d'une révision qui recule).
 </div>
 
 <footer>
   Agent Access Control Lab — branche <code>master</code>. Prototype de recherche sécurité (OWASP ASI).
-  État : v0.1→v0.4 complètes ; v0.5 en cours — identité authentifiée ✅, modèle humain + délégation ✅, permissions expirables et liées à une tâche ✅.
-  Reste en v0.5 : révocation, credential broker, versioning de la politique.
+  État : v0.1→v0.4 complètes ; v0.5 en cours — identité authentifiée ✅, modèle humain + délégation ✅,
+  permissions expirables et liées à une tâche ✅, révocation ✅.
+  Reste en v0.5 : credential broker, versioning contrôlé de la politique.
 </footer>
 
 </div>

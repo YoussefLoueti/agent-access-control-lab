@@ -4,7 +4,7 @@
     "policy_id": "enterprise-agent-access",
     "name": "Enterprise Agent Access Policy",
     "description": "Controls AI agent access to enterprise tools",
-    "revision": 1
+    "revision": 2
   },
   "default_effect": "deny",
   "rules": [
@@ -28,6 +28,13 @@
       "tool": "database",
       "operation": "delete",
       "effect": "require_approval"
+    },
+    {
+      "id": "rule-004",
+      "role": "administrator",
+      "tool": "credentials",
+      "operation": "revoke",
+      "effect": "allow"
     }
   ]
 }

@@ -230,7 +230,7 @@ const v5items = [
   { t:'Identité authentifiée ✓', d:"FAIT. L'agent présente un jeton ; le magasin de credentials (credentials.json) fournit son identité et ses rôles. Les rôles déclarés dans la requête sont ignorés, et chaque jeton refusé est audité." },
   { t:'Délégation user→agent ✓', d:"FAIT. Un jeton peut dire « cet agent agit pour Alice ». L'agent n'a jamais plus de rôles qu'Alice (vérifié au démarrage), et l'audit enregistre le mandant (on_behalf_of)." },
   { t:'Permissions expirables ✓', d:"FAIT. Un jeton peut être lié à une tâche : périmètre d'opérations (hors périmètre = Deny audité par la gateway) et durée de vie (expiré = refusé à l'authentification)." },
-  { t:'Révocation', d:"Couper un accès délégué immédiatement, et propager la révocation." },
+  { t:'Révocation ✓', d:"FAIT. Un administrateur révoque un credential, un agent ou toutes les délégations d'un humain via l'outil credentials.revoke (autorisé + audité). Effet immédiat, persisté ; le jeton est refusé à l'authentification (revoked_token)." },
   { t:'Credential broker', d:"L'agent n'obtient jamais les secrets en clair : un courtier injecte les identifiants au moment de l'appel." },
 ];
 v5items.forEach((it,i)=>{
