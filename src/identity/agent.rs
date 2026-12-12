@@ -1,5 +1,7 @@
 use std::collections::HashSet;
 
+use super::UserId;
+
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct Role(String);
 
@@ -39,10 +41,14 @@ impl AgentId {
 }
 
 /// This is an identity representation, not proof of authentication.
+///
+/// `on_behalf_of` is set when the agent acts for a human user (delegation).
+/// The credential store guarantees the agent's roles never exceed that user's.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AgentIdentity {
     id: AgentId,
     roles: Vec<Role>,
+    on_behalf_of: Option<UserId>,
 }
 
 impl AgentIdentity {
@@ -55,7 +61,22 @@ impl AgentIdentity {
             }
         }
 
-        Ok(Self { id, roles })
+        Ok(Self {
+            id,
+            roles,
+            on_behalf_of: None,
+        })
+    }
+
+    /// Marks this identity as acting on behalf of a human user.
+    pub fn acting_for(mut self, user: UserId) -> Self {
+        self.on_behalf_of = Some(user);
+        self
+    }
+
+    /// The human user this agent acts for, if it was delegated.
+    pub fn on_behalf_of(&self) -> Option<&UserId> {
+        self.on_behalf_of.as_ref()
     }
 
     pub fn id(&self) -> &AgentId {
@@ -83,5 +104,6 @@ impl AgentIdentity {
 pub enum IdentityError {
     EmptyRoleName,
     EmptyAgentId,
+    EmptyUserId,
     DuplicateRole(String),
 }

@@ -40,8 +40,8 @@
 
 - [ ] **v0.5 — Identity, Delegation, and Production-Oriented Controls**
   - [x] Authenticated identity integration (bearer token → credential store; roles never taken from the request; failed authentication audited)
-  - [ ] Human user identity model
-  - [ ] User-to-agent delegation model
+  - [x] Human user identity model (`UserId`, `UserIdentity`; a user's roles cap any agent acting for them)
+  - [x] User-to-agent delegation model (`on_behalf_of` in credentials; no escalation beyond the user, checked at load; delegating user audited)
   - [ ] Task-scoped and expiring permissions
   - [ ] Delegation revocation handling
   - [ ] Credential broker and secure credential handling

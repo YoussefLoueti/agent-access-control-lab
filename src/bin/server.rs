@@ -262,6 +262,8 @@ struct AuthorizeResponse {
     authenticated: bool,
     agent_id: Option<String>,
     roles: Vec<String>,
+    /// Human user the agent acts for (delegation), if any.
+    on_behalf_of: Option<String>,
 }
 
 impl AuthorizeResponse {
@@ -278,6 +280,7 @@ impl AuthorizeResponse {
             authenticated: false,
             agent_id: None,
             roles: Vec::new(),
+            on_behalf_of: None,
         }
     }
 
@@ -303,6 +306,7 @@ impl AuthorizeResponse {
         self.authenticated = true;
         self.agent_id = Some(identity.id().as_str().to_owned());
         self.roles = identity.roles().iter().map(|role| role.as_str().to_owned()).collect();
+        self.on_behalf_of = identity.on_behalf_of().map(|user| user.as_str().to_owned());
         self
     }
 

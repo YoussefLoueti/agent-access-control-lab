@@ -32,7 +32,9 @@ impl AuditLogger {
                     .roles()
                     .iter()
                     .map(|role| role.as_str())
-                    .collect::<Vec<_>>()
+                    .collect::<Vec<_>>(),
+                // The human user the agent acted for (null = acting on its own).
+                "on_behalf_of": record.identity().on_behalf_of().map(|user| user.as_str())
             },
             "tool": record.tool().as_str(),
             "operation": record.operation().as_str(),

@@ -4,7 +4,7 @@ use std::time::SystemTime;
 use agent_access_control_lab::audit::{AuditLogger, AuditRecord};
 use agent_access_control_lab::authz::DenialReason;
 use agent_access_control_lab::authz::{Decision, Effect, Operation, RequestId, Tool, ToolRequest};
-use agent_access_control_lab::identity::{AgentId, AgentIdentity, Role};
+use agent_access_control_lab::identity::{AgentId, AgentIdentity, Role, UserId};
 
 fn create_test_record() -> AuditRecord {
     let identity = AgentIdentity::new(
@@ -106,6 +106,38 @@ fn records_failed_authentication_on_a_single_line() {
     assert_eq!(parsed["authentication"]["status"], "failure");
     assert_eq!(parsed["authentication"]["reason"], "unknown_token");
     assert_eq!(parsed["tool"], "database\n{\"forged\":true}");
+
+    fs::remove_file(path).unwrap();
+}
+
+#[test]
+fn records_the_delegating_user() {
+    let path = temporary_file("delegation");
+    let logger = AuditLogger::new(&path);
+
+    let identity = AgentIdentity::new(
+        AgentId::new("admin-agent").unwrap(),
+        vec![Role::new("analyst").unwrap()],
+    )
+    .unwrap()
+    .acting_for(UserId::new("alice").unwrap());
+
+    let request = ToolRequest::new(
+        RequestId::new("req-delegated").unwrap(),
+        SystemTime::now(),
+        identity,
+        Tool::new("database").unwrap(),
+        Operation::new("read").unwrap(),
+        serde_json::json!({}),
+    );
+    let decision = Decision::new(Effect::Allow, "ok".to_string(), None, None).unwrap();
+
+    logger.append(&AuditRecord::from_decision(&request, &decision)).unwrap();
+
+    let parsed: serde_json::Value =
+        serde_json::from_str(fs::read_to_string(&path).unwrap().trim()).unwrap();
+    assert_eq!(parsed["identity"]["agent_id"], "admin-agent");
+    assert_eq!(parsed["identity"]["on_behalf_of"], "alice");
 
     fs::remove_file(path).unwrap();
 }

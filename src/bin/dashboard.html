@@ -152,6 +152,7 @@
           <button data-preset="delete">analyst · delete</button>
           <button data-preset="admin">admin · delete</button>
           <button data-preset="unknown">unknown tool</button>
+          <button data-preset="alice">admin for alice · delete</button>
           <button data-preset="forged">forged token</button>
         </div>
 
@@ -209,6 +210,7 @@
         delete:  { token: "tok-analyst", tool: "database", operation: "delete", args: '{ "table": "alerts" }' },
         admin:   { token: "tok-admin", tool: "database", operation: "delete", args: '{ "table": "alerts" }' },
         unknown: { token: "tok-analyst", tool: "payments", operation: "transfer", args: "{}" },
+        alice:   { token: "tok-admin-for-alice", tool: "database", operation: "delete", args: '{ "table": "alerts" }' },
         forged:  { token: "tok-forged-123", tool: "database", operation: "read", args: '{ "table": "alerts" }' },
       };
 

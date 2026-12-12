@@ -89,7 +89,7 @@ Tinted fills use the same hue at low alpha: background `0.08`, border `0.35`
 | Component | Rule |
 |---|---|
 | Primary button | `--primary` fill, white text, 8px radius; hover `--primary-h`; disabled = 60% opacity |
-| Segmented control | Canvas track, selected segment `--s3` + inset `--hair2` ring; coloured dot = semantic of the agent |
+| Segmented control | Canvas track, selected segment `--s3` + inset `--hair2` ring; coloured dot = semantic of the agent (`--warn` = delegated agent) |
 | Chip (scenario) | `--s1`, hairline, pill radius |
 | Input | `--s1`, hairline, mono text; focus = `--primary` border + 3px ring at 22% alpha |
 | Secret input (token) | `type=password`, explicit "voir/masquer" button, `autocomplete=off` |
@@ -106,6 +106,9 @@ Tinted fills use the same hue at low alpha: background `0.08`, border `0.35`
 - Gateway enclosure: lavender glass slab (3.5% fill, 35% edge).
 - Blocks: `--s2` body, `--hair2` edges. Entry points carry a coloured edge: agent and Auth
   `--primary-h`, tools `--ok`, policy.json `--warn`.
+- Human principal node (below the agent, dashed link): `--hair2` when the agent acts for itself;
+  `--warn` edge + glow and the user's name as label when the last request was delegated
+  (the warn hue marks "authority borrowed from a human").
 - Stage state after a request: pass = `--ok`, stop = `--bad` (+ impact ring), pending =
   `--warn`, not reached = `--hair` at 45% opacity.
 - Labels: HTML (CSS2D), `--s1` at 88%, `--hair2` border; odd stages are lifted so labels

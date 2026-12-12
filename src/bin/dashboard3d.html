@@ -184,6 +184,8 @@
     <div class="seg" id="agents">
       <button data-a="analyst" class="on"><i style="background:var(--ok)"></i>Analyste</button>
       <button data-a="admin"><i style="background:var(--primary-h)"></i>Admin</button>
+      <button data-a="alice" title="L'agent admin agit pour Alice (analyste)"><i style="background:var(--warn)"></i>Admin ↦ Alice</button>
+      <button data-a="bob" title="L'agent admin agit pour Bob (administrateur)"><i style="background:var(--warn)"></i>Admin ↦ Bob</button>
       <button data-a="forged"><i style="background:var(--bad)"></i>Jeton forgé</button>
       <button data-a="none"><i style="background:var(--ink4)"></i>Sans jeton</button>
     </div>
@@ -404,6 +406,21 @@ const polcfg  = block({ x:sx(3), y:-4.8, w:2.9, h:1.6, d:1.2, color:C.s1, edge:C
 const journal = block({ x:sx(4), y:-4.8, w:2.9, h:1.6, d:1.2, color:C.s1, edge:C.primary, title:'Journal JSONL', tag:'append-only',
   desc:"Une ligne par décision, par exécution et par authentification refusée." });
 
+// The human principal an agent may act for (delegation). Lit only when the
+// last request was delegated.
+const human = block({ x:-17.2, y:-4.8, w:2.6, h:1.6, d:1.2, color:C.s1, edge:C.hair2, title:'Humain', tag:'aucun mandant',
+  desc:"L'utilisateur humain pour qui l'agent agit (délégation). L'agent ne peut jamais avoir plus de rôles que lui ; l'audit enregistre ce mandant." });
+const humanWire = wire(human, agent, C.hair2, true);
+const humanLabel = human.children.find(c => c.isCSS2DObject).element;
+function setPrincipal(user){
+  const on = !!user;
+  human.userData.edge.material.color.setHex(on ? C.warn : C.hair2);
+  human.userData.mesh.material.emissive.setHex(on ? C.warn : 0);
+  human.userData.mesh.material.emissiveIntensity = .2;
+  humanWire.material.color.setHex(on ? C.warn : C.hair2);
+  humanLabel.innerHTML = `${on ? esc(user) : 'Humain'}<span class="s">${on ? 'délègue à l’agent' : 'aucun mandant'}</span>`;
+}
+
 const gwTitle = new THREE.Group(); gwTitle.position.set(0, 4.6, 0); scene.add(gwTitle);
 addLabel(gwTitle, 'Gateway — couche de sécurité', 'handle_request() · PEP', 'title', 0);
 
@@ -524,6 +541,8 @@ $('replay').addEventListener('click', () => { if (last) play(last); else toast('
 const AGENTS = {
   analyst:{ token:'tok-analyst' },
   admin:  { token:'tok-admin' },
+  alice:  { token:'tok-admin-for-alice' },
+  bob:    { token:'tok-admin-for-bob' },
   forged: { token:'tok-forged-123' },
   none:   { token:'' },
 };
@@ -570,11 +589,15 @@ async function send(){
 
 function showIdentity(d){
   const av = $('av'), roles = $('roles');
+  setPrincipal(d.authenticated ? d.on_behalf_of : null);
   if (d.authenticated){
     av.className = 'avatar ok'; av.textContent = (d.agent_id || '?').slice(0, 1).toUpperCase();
-    $('who').textContent = d.agent_id; $('whoSub').textContent = 'authentifié · jeton valide';
+    $('who').textContent = d.agent_id;
+    $('whoSub').textContent = d.on_behalf_of ? `pour le compte de ${d.on_behalf_of}` : 'agit pour lui-même · jeton valide';
     roles.innerHTML = d.roles.map(r => `<span class="role">${esc(r)}</span>`).join('');
-    $('identNote').textContent = 'Rôles dérivés du magasin de credentials.';
+    $('identNote').textContent = d.on_behalf_of
+      ? `Délégation : l'agent n'a que des rôles que ${d.on_behalf_of} possède aussi. Pas d'escalade possible.`
+      : 'Rôles dérivés du magasin de credentials.';
   } else {
     av.className = 'avatar bad'; av.textContent = '!';
     $('who').textContent = 'Non authentifié';
@@ -638,7 +661,10 @@ async function loadAudit(flashNew){
     if (r.record_type === 'execution'){ val = r.execution?.status; cls = val === 'success' ? 'ok' : 'bad'; what = '↳ ' + what; }
     else if (r.record_type === 'authentication'){ val = 'auth: ' + (r.authentication?.reason || 'échec'); cls = 'bad'; }
     else { val = r.decision?.effect; cls = val === 'allow' ? 'ok' : val === 'deny' ? 'bad' : val === 'require_approval' ? 'warn' : 'mut'; }
-    const who = r.identity?.agent_id ? r.identity.agent_id : (r.record_type === 'authentication' ? 'inconnu' : '');
+    const who = r.identity?.agent_id
+      ? r.identity.agent_id + (r.identity.on_behalf_of ? ' pour ' + r.identity.on_behalf_of : '')
+      : (r.record_type === 'authentication' ? 'inconnu' : '');
+    if (r.identity?.on_behalf_of) what = `${r.identity.on_behalf_of} ▸ ${what}`;
     const ts = r.timestamp?.unix_seconds ? new Date(r.timestamp.unix_seconds * 1000).toLocaleTimeString('fr-FR') : '';
     return `<div class="ev${i < fresh ? ' new' : ''}" title="${esc(who)}">` +
       `<span class="t">${esc(ts.slice(0, 8))}</span><span class="w">${esc(what)}</span><span class="s ${cls}">${esc(val)}</span></div>`;

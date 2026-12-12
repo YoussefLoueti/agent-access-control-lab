@@ -102,7 +102,7 @@
 <div class="tree"><span class="dir">agent-access-control-lab/</span>
 ├─ Cargo.toml                 <span class="cmt"># manifeste du crate + dépendances</span>
 ├─ policy.json                <span class="cmt"># la politique d'autorisation (règles)</span>
-├─ credentials.json           <span class="cmt"># v0.5 : jetons → identité (agent + rôles)</span>
+├─ credentials.json           <span class="cmt"># v0.5 : humains + jetons → identité (agent, rôles, mandant)</span>
 ├─ README.md
 ├─ <span class="dir">data/</span>
 │  └─ database.json           <span class="cmt"># magasin de données réel (alerts/users/incidents)</span>
@@ -134,7 +134,8 @@
   <table>
     <tr><th>Fichier</th><th>Responsabilité</th></tr>
     <tr><td><code>agent.rs</code></td><td>Types <code>Role</code>, <code>AgentId</code>, <code>AgentIdentity</code> — validés (pas de chaîne vide/invalide).</td></tr>
-    <tr><td><code>credentials.rs</code></td><td><strong>v0.5.</strong> <code>CredentialStore</code> : charge et valide <code>credentials.json</code>, puis <code>authenticate(jeton)</code> renvoie l'identité prouvée — ou <code>AuthError</code> (<code>MissingToken</code> / <code>UnknownToken</code>).</td></tr>
+    <tr><td><code>user.rs</code></td><td><strong>v0.5.</strong> <code>UserId</code>, <code>UserIdentity</code> : l'humain (ex. Alice) et ses rôles. Ses rôles sont le <em>plafond</em> de tout agent qui agit pour lui.</td></tr>
+    <tr><td><code>credentials.rs</code></td><td><strong>v0.5.</strong> <code>CredentialStore</code> : charge et valide <code>credentials.json</code> (humains + jetons), vérifie qu'aucune délégation ne dépasse son humain, puis <code>authenticate(jeton)</code> renvoie l'identité prouvée — ou <code>AuthError</code> (<code>MissingToken</code> / <code>UnknownToken</code>).</td></tr>
     <tr><td><code>mod.rs</code></td><td>Expose les types du module.</td></tr>
   </table>
 </div>
@@ -297,8 +298,14 @@
 <a href="http://127.0.0.1:3002/classic">/classic</a> (vue simple, sans internet).
 Choisis un agent (<span class="pill allow">Analyste</span>, <span class="pill appr">Admin</span>,
 <span class="pill deny">Jeton forgé</span>, <span class="pill deny">Sans jeton</span>), un scénario, puis <em>Envoyer</em> (ou <code>Ctrl + Entrée</code>).</p>
-<p class="muted">Jetons de démo (fichier <code>credentials.json</code>) : <code>tok-analyst</code> → rôle <code>analyst</code>,
-<code>tok-admin</code> → rôle <code>administrator</code>.</p>
+<p class="muted">Jetons de démo (fichier <code>credentials.json</code>) :</p>
+<table>
+  <tr><th>Jeton</th><th>Agent</th><th>Rôles</th><th>Pour le compte de</th></tr>
+  <tr><td><code>tok-analyst</code></td><td>soc-analyst-agent</td><td>analyst</td><td>— (agit pour lui-même)</td></tr>
+  <tr><td><code>tok-admin</code></td><td>soc-admin-agent</td><td>administrator</td><td>—</td></tr>
+  <tr><td><code>tok-admin-for-alice</code></td><td>soc-admin-agent</td><td>analyst</td><td>alice (analyst)</td></tr>
+  <tr><td><code>tok-admin-for-bob</code></td><td>soc-admin-agent</td><td>administrator</td><td>bob (administrator, analyst)</td></tr>
+</table>
 <p class="muted">L'apparence de la console (couleurs, typographie, composants, scène 3D) suit
 <code>docs/DESIGN.md</code> : toute nouvelle interface doit en reprendre les valeurs.</p>
 
@@ -337,7 +344,7 @@ la raison et la règle — l'outil n'est jamais appelé. Un jeton absent ou inco
 <div class="note">
   <strong>Honnêteté sur les limites :</strong> les jetons sont en clair dans un fichier local (pas encore de hachage ni de rotation),
   l'approbation humaine est un prototype, l'audit est un fichier JSONL local (pas un stockage central inviolable),
-  et le déploiement est mono-nœud. Délégation, permissions expirables, révocation et credential broker restent à faire (v0.5).
+  et le déploiement est mono-nœud. Permissions expirables, révocation et credential broker restent à faire (v0.5).
 </div>
 
 <h2>8. v0.5 — L'identité authentifiée (le concept)</h2>
@@ -386,16 +393,76 @@ la raison et la règle — l'outil n'est jamais appelé. Un jeton absent ou inco
   <tr><td>Jeton <strong>masqué</strong> dans l'UI</td><td>Un jeton est un secret : champ de type mot de passe, bouton « voir » explicite.</td></tr>
 </table>
 
+<h2>9. v0.5 — La délégation user → agent (le concept)</h2>
+<p>
+  <strong>Le problème qu'on corrige.</strong> Un agent IA ne travaille presque jamais « pour lui-même » : il agit
+  <em>pour quelqu'un</em> (Alice lui demande d'analyser des alertes). Sans délégation, deux risques :
+</p>
+<ul>
+  <li><strong>Le « confused deputy »</strong> : un agent puissant (admin) qui travaille pour Alice (simple analyste)
+      fait avec <em>ses</em> droits ce qu'Alice n'aurait jamais pu faire. Alice obtient l'admin par procuration.</li>
+  <li><strong>L'audit aveugle</strong> : le journal dit « soc-admin-agent a supprimé alerts » — mais à la demande de qui&nbsp;?</li>
+</ul>
+
+<p><strong>La règle maintenant.</strong> Un jeton peut dire « cet agent agit <em>pour le compte de</em> tel humain ». Trois garanties&nbsp;:</p>
+<table>
+  <tr><th>Garantie</th><th>Comment</th></tr>
+  <tr><td><strong>Pas d'escalade par délégation</strong></td>
+      <td>Un agent qui agit pour Alice n'a <em>que</em> des rôles qu'Alice possède aussi. Une config qui donnerait
+          <code>administrator</code> à un agent agissant pour Alice (analyste) est <strong>rejetée au démarrage</strong>
+          (<code>DelegationExceedsUser</code>) — fail-closed.</td></tr>
+  <tr><td><strong>Mandant vérifié</strong></td>
+      <td>L'humain doit être déclaré dans <code>credentials.json</code>. Un mandant inconnu → <code>UnknownUser</code>, refus de démarrer.</td></tr>
+  <tr><td><strong>Traçabilité</strong></td>
+      <td>Chaque décision auditée contient <code>identity.on_behalf_of</code> : on sait <em>quel agent</em>, <em>pour quel humain</em>.</td></tr>
+</table>
+
+<div class="pipe">
+  <div class="stage"><div class="n">tok-admin</div><div class="t">Agent seul</div><div class="d">soc-admin-agent, rôle <code>administrator</code> → suppression = <span class="pill appr">Approval</span>.</div></div>
+  <div class="stage"><div class="n">tok-admin-for-alice</div><div class="t">Même agent, pour Alice</div><div class="d">Rôle <code>analyst</code> seulement (plafond d'Alice) → suppression = <span class="pill deny">Deny</span>.</div></div>
+  <div class="stage"><div class="n">tok-admin-for-bob</div><div class="t">Même agent, pour Bob</div><div class="d">Bob est admin → rôle <code>administrator</code> autorisé → <span class="pill appr">Approval</span>, audité « pour bob ».</div></div>
+</div>
 <div class="note">
-  <strong>Ce qui reste dans v0.5 :</strong> délégation <em>user → agent</em> (un agent agit au nom d'un humain précis),
-  permissions <em>expirables</em> et liées à une tâche, <em>révocation</em> d'un jeton/délégation, et un vrai
-  <em>credential broker</em> (jetons hachés, rotation, secrets jamais exposés à l'agent).
+  <strong>À retenir :</strong> le <em>même agent</em> a des pouvoirs différents selon l'humain pour qui il travaille.
+  Ses droits effectifs = l'intersection de ce qu'il a <em>et</em> de ce que son mandant a. C'est le principe du
+  <em>moindre privilège</em> appliqué aux agents.
+</div>
+
+<div class="mod">
+  <div class="head"><div class="path">Exemple de credentials.json</div><div class="role">humains + jetons délégués</div></div>
+<pre style="margin:0;border:0;border-radius:0"><code>{
+  "users": [
+    { "user_id": "alice", "roles": ["analyst"] },
+    { "user_id": "bob",   "roles": ["administrator", "analyst"] }
+  ],
+  "credentials": [
+    { "token": "tok-admin-for-alice", "agent_id": "soc-admin-agent",
+      "roles": ["analyst"], "on_behalf_of": "alice" }
+  ]
+}</code></pre>
+</div>
+
+<table>
+  <tr><th>Choix de conception</th><th>Pourquoi</th></tr>
+  <tr><td>Vérifier le plafond <strong>au chargement</strong></td><td>Une délégation trop large est une erreur de configuration : on la bloque avant qu'un seul appel passe, au lieu de la découvrir en production.</td></tr>
+  <tr><td>Mandant porté par l'<code>AgentIdentity</code></td><td>L'audit copie déjà l'identité : le mandant est tracé partout <em>sans toucher</em> à la gateway ni au moteur de politique.</td></tr>
+  <tr><td>Délégation <strong>optionnelle</strong></td><td>Un agent de service (tâche planifiée) peut agir pour lui-même ; <code>on_behalf_of</code> absent = <code>null</code> dans l'audit, visible.</td></tr>
+  <tr><td>Pas de <code>Debug</code> sur le magasin</td><td>Un <code>Debug</code> imprimerait tous les jetons dans les logs. Volontairement absent.</td></tr>
+</table>
+
+<p class="muted">Dans la console : choisis <em>Admin ↦ Alice</em> puis <em>supprimer alerts</em>. Le nœud « Humain » s'allume en orange,
+la carte Identité affiche « pour le compte de alice », et la suppression est refusée.</p>
+
+<div class="note">
+  <strong>Ce qui reste dans v0.5 :</strong> permissions <em>expirables</em> et liées à une tâche (une délégation qui dure 30 min),
+  <em>révocation</em> d'un jeton ou d'une délégation, et un vrai <em>credential broker</em> (jetons hachés, rotation,
+  secrets jamais exposés à l'agent) + versioning de la politique.
 </div>
 
 <footer>
   Agent Access Control Lab — branche <code>master</code>. Prototype de recherche sécurité (OWASP ASI).
-  État : v0.1→v0.4 complètes ; v0.5 en cours — identité authentifiée ✅.
-  Reste en v0.5 : délégation, permissions expirables, révocation, credential broker.
+  État : v0.1→v0.4 complètes ; v0.5 en cours — identité authentifiée ✅, modèle humain + délégation ✅.
+  Reste en v0.5 : permissions expirables, révocation, credential broker, versioning de la politique.
 </footer>
 
 </div>
