@@ -85,6 +85,11 @@
   .btn:hover{background:var(--primary-h)} .btn:disabled{opacity:.6;cursor:wait}
   .btn.danger{background:transparent;border-color:rgba(229,72,77,.5);color:var(--bad)}
   .btn.danger:hover{background:rgba(229,72,77,.1)}
+  .btn.ghost{background:transparent;border-color:var(--hair2);color:var(--ink2)}
+  .btn.ghost:hover{background:var(--s2);color:var(--ink)}
+  .btns{display:grid;grid-template-columns:1fr 1fr;gap:8px} .btns .btn{margin-top:12px}
+  .issued{margin-top:12px;padding:10px 12px;border:1px solid var(--hair);border-radius:var(--r-md);background:var(--s1)}
+  .issued .tk{font-family:var(--mono);font-size:12px;color:var(--ink);word-break:break-all}
   select.in{font-family:var(--sans);appearance:none;cursor:pointer}
   .note code{font-family:var(--mono);font-size:11px;color:var(--ink2)}
   .kbd{font-family:var(--mono);font-size:11px;padding:1px 5px;border-radius:4px;background:rgba(255,255,255,.16)}
@@ -225,6 +230,11 @@
   <section class="card">
     <div class="eyebrow">Politique en vigueur <span class="n" id="polRev"></span></div>
     <div id="rules" class="empty">chargement…</div>
+    <label class="f" for="ptoken">Jeton administrateur</label>
+    <input class="in" id="ptoken" type="password" autocomplete="off" value="tok-admin">
+    <button class="btn ghost" id="reload">Recharger policy.json <span class="kbd">policy.reload</span></button>
+    <div class="note">Révision strictement supérieure exigée. Une révision qui recule, un contenu modifié sans nouvelle révision ou un fichier invalide sont refusés : la politique en cours reste.</div>
+    <div class="feed" id="phist" style="margin-top:10px;max-height:96px"><span class="empty">historique vide</span></div>
   </section>
 </div>
 
@@ -270,6 +280,25 @@
     <button class="btn danger" id="revoke">Révoquer maintenant</button>
     <div class="note">Effet immédiat, persisté, audité. Révoquer <code>soc-admin-agent</code> ou <code>cred-admin</code> révoque aussi le révocateur.</div>
     <div class="feed" id="revs" style="margin-top:10px;max-height:110px"><span class="empty">aucune révocation</span></div>
+  </section>
+
+  <section class="card">
+    <div class="eyebrow">Credential broker <span class="n">/broker</span></div>
+    <div class="note" style="margin-top:0">Dérive du jeton du compositeur un jeton court, limité à une tâche. Jamais plus de droits que le parent.</div>
+    <label class="f" for="btask">Tâche</label>
+    <input class="in" id="btask" value="enquete-incident-7" maxlength="64">
+    <div class="row2">
+      <div><label class="f" for="bscope">Périmètre</label>
+        <select class="in" id="bscope"><option value="database.read">database.read</option><option value="database.delete">database.delete</option><option value="database.read,database.delete">les deux</option></select></div>
+      <div><label class="f" for="bttl">Durée</label>
+        <select class="in" id="bttl"><option value="60">1 min</option><option value="300" selected>5 min</option><option value="3600">1 h</option></select></div>
+    </div>
+    <div class="btns">
+      <button class="btn" id="issue">Émettre</button>
+      <button class="btn ghost" id="rotate" disabled>Rotation</button>
+    </div>
+    <div class="issued" id="issued" style="display:none"></div>
+    <div class="feed" id="live" style="margin-top:10px;max-height:96px"><span class="empty">aucun jeton émis</span></div>
   </section>
 
   <section class="card">
@@ -585,7 +614,7 @@ document.querySelectorAll('#agents button').forEach(b => b.addEventListener('cli
   document.querySelectorAll('#agents button').forEach(x => x.classList.toggle('on', x === b));
   $('token').value = AGENTS[b.dataset.a].token;
 }));
-document.querySelectorAll('.scen .chip').forEach(b => b.addEventListener('click', () => {
+document.querySelectorAll('[data-s]').forEach(b => b.addEventListener('click', () => {
   const s = SCEN[b.dataset.s];
   $('tool').value = s.tool; $('operation').value = s.operation; $('arguments').value = s.args;
 }));
@@ -642,9 +671,10 @@ let deadline = null;
 function showGrant(d){
   const g = $('grant');
   deadline = d.authenticated && d.expires_at ? d.expires_at * 1000 : null;
-  if (!d.authenticated || (!d.task && !d.scope && !d.expires_at)){ g.style.display = 'none'; return; }
+  if (!d.authenticated || (!d.task && !d.scope && !d.expires_at && !d.issued_from)){ g.style.display = 'none'; return; }
   g.style.display = '';
   g.innerHTML =
+    (d.issued_from ? `<dt>émis de</dt><dd class="mono">${esc(d.issued_from)} · broker</dd>` : '') +
     (d.task ? `<dt>tâche</dt><dd class="mono">${esc(d.task)}</dd>` : '') +
     (d.scope ? `<dt>périmètre</dt><dd class="mono">${d.scope.map(esc).join(', ')}</dd>` : '') +
     (deadline ? `<dt>expire</dt><dd><span class="ttl" id="ttl"></span></dd>` : '');
@@ -701,6 +731,7 @@ async function loadAudit(flashNew){
   for (const r of recs){
     if (r.record_type === 'execution'){ if (r.execution?.status === 'success') ok++; }
     else if (r.record_type === 'authentication'){ auth++; total++; }
+    else if (r.record_type === 'credential'){ /* broker event, not a decision */ }
     else { total++; const e = r.decision?.effect; if (e === 'allow') allow++; else if (e === 'deny') deny++; else if (e === 'require_approval') appr++; }
   }
   const set = (id, v) => { $(id).textContent = v; };
@@ -719,6 +750,7 @@ async function loadAudit(flashNew){
     let what = `${r.tool}/${r.operation}`, val, cls;
     if (r.record_type === 'execution'){ val = r.execution?.status; cls = val === 'success' ? 'ok' : 'bad'; what = '↳ ' + what; }
     else if (r.record_type === 'authentication'){ val = 'auth: ' + (r.authentication?.reason || 'échec'); cls = 'bad'; }
+    else if (r.record_type === 'credential'){ what = `broker ▸ ${r.identity?.credential_id || ''}`; val = r.event === 'rotated' ? 'rotation' : 'émis'; cls = 'ok'; }
     else { val = r.decision?.effect; cls = val === 'allow' ? 'ok' : val === 'deny' ? 'bad' : val === 'require_approval' ? 'warn' : 'mut'; }
     const who = r.identity?.agent_id
       ? r.identity.agent_id + (r.identity.on_behalf_of ? ' pour ' + r.identity.on_behalf_of : '')
@@ -769,6 +801,77 @@ async function loadRevocations(){
   } catch {}
 }
 
+/* ============ policy versioning ============ */
+async function loadPolicyHistory(){
+  try {
+    const h = await (await fetch('/policy/history')).json();
+    if (!Array.isArray(h)) return;
+    $('phist').innerHTML = h.length ? h.slice().reverse().map(c =>
+      `<div class="ev"><span class="t">${esc(new Date(c.loaded_at * 1000).toLocaleTimeString('fr-FR'))}</span>` +
+      `<span class="w" title="sha256 ${esc(c.sha256)}">rév. ${esc(c.previous_revision ?? '∅')} → ${esc(c.revision)} · ${esc(c.loaded_by)}</span>` +
+      `<span class="s ok">${esc(c.sha256.slice(0, 8))}</span></div>`).join('')
+      : '<span class="empty">historique vide</span>';
+  } catch {}
+}
+$('reload').addEventListener('click', async () => {
+  const body = { token:$('ptoken').value, tool:'policy', operation:'reload', arguments:{}, approve:false };
+  try {
+    const d = await (await fetch('/authorize', { method:'POST', headers:{'content-type':'application/json'}, body:JSON.stringify(body) })).json();
+    last = d; showIdentity(d); showDecision(d); play(d); loadAudit(true);
+    if (d.executed) toast(d.output?.reloaded ? `Révision ${d.output.to_revision} en vigueur` : 'Politique inchangée');
+    else if (d.effect === 'error'){ const m = /Refused\("(.*)"\)/.exec(d.error || ''); toast('Rechargement refusé : ' + (m ? m[1] : 'erreur')); }
+    else toast('Rechargement refusé par la politique');
+    loadPolicy(); loadPolicyHistory();
+  } catch { toast('Serveur injoignable'); }
+});
+
+/* ============ credential broker ============ */
+// The issued token lives only in this variable (never stored by the page).
+let brokerToken = null;
+const BROKER_ERR = {
+  scope_exceeds_parent:'périmètre plus large que le parent', invalid_ttl:'durée invalide', empty_task:'tâche vide',
+  invalid_scope:'périmètre invalide', issued_credential_cannot_issue:'un jeton émis ne peut pas en émettre',
+  parent_without_id:'parent sans identifiant', too_many_live_credentials:'trop de jetons actifs',
+  not_rotatable:'seul un jeton du broker se tourne', audit_failed:'audit impossible : jeton retenu',
+};
+async function brokerCall(path, body){
+  try {
+    const d = await (await fetch(path, { method:'POST', headers:{'content-type':'application/json'}, body:JSON.stringify(body) })).json();
+    if (!d.ok){ toast('Broker : ' + (BROKER_ERR[d.error] || REASON[d.error] || d.error)); loadAudit(true); return; }
+    brokerToken = d.token;
+    $('rotate').disabled = false;
+    const exp = d.expires_at ? new Date(d.expires_at * 1000).toLocaleTimeString('fr-FR') : '—';
+    $('issued').style.display = '';
+    $('issued').innerHTML =
+      `<dl class="kv" style="margin-top:0"><dt>id</dt><dd class="mono">${esc(d.credential_id)}</dd>` +
+      `<dt>émis de</dt><dd class="mono">${esc(d.issued_from)}</dd>` +
+      `<dt>périmètre</dt><dd class="mono">${(d.scope || []).map(esc).join(', ')}</dd>` +
+      `<dt>expire</dt><dd>${esc(exp)}</dd>` +
+      `<dt>jeton</dt><dd class="tk">${esc(d.token.slice(0, 12))}…</dd></dl>` +
+      `<button class="btn ghost" id="useTok" style="margin-top:10px">Utiliser ce jeton dans le compositeur</button>`;
+    $('useTok').addEventListener('click', () => {
+      $('token').value = brokerToken;
+      document.querySelectorAll('#agents button').forEach(x => x.classList.remove('on'));
+      toast('Jeton du broker chargé — envoie une requête');
+    });
+    toast(d.event === 'rotated' ? "Rotation faite : l'ancien jeton est mort" : 'Jeton émis (affiché une seule fois)');
+    loadAudit(true); loadBroker();
+  } catch { toast('Serveur injoignable'); }
+}
+$('issue').addEventListener('click', () => brokerCall('/broker/issue', {
+  token:$('token').value, task:$('btask').value, scope:$('bscope').value.split(','), ttl_seconds:Number($('bttl').value),
+}));
+$('rotate').addEventListener('click', () => { if (brokerToken) brokerCall('/broker/rotate', { token:brokerToken }); });
+async function loadBroker(){
+  try {
+    const list = await (await fetch('/broker')).json();
+    $('live').innerHTML = list.length ? list.map(c =>
+      `<div class="ev"><span class="t">${esc(c.expires_at ? new Date(c.expires_at * 1000).toLocaleTimeString('fr-FR').slice(0, 5) : '')}</span>` +
+      `<span class="w">${esc(c.credential_id)} · ${esc(c.task)}</span><span class="s ok">${esc(c.issued_from)}</span></div>`).join('')
+      : '<span class="empty">aucun jeton émis</span>';
+  } catch {}
+}
+
 let timer = null;
 function setAuto(on){ clearInterval(timer); if (on) timer = setInterval(() => loadAudit(true), 2000); }
 $('auto').addEventListener('change', e => setAuto(e.target.checked));
@@ -797,7 +900,7 @@ addEventListener('resize', () => {
   fitLayout(); goView('front');
 });
 
-loadPolicy(); loadAudit(false); loadRevocations(); setAuto(true);
+loadPolicy(); loadPolicyHistory(); loadAudit(false); loadRevocations(); loadBroker(); setAuto(true);
 </script>
 <script>
 // If the module never ran (CDN blocked), explain why instead of a blank page.

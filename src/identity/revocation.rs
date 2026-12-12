@@ -40,7 +40,10 @@ impl RevocationTarget {
     /// Whether this revocation applies to the given identity.
     fn blocks(&self, identity: &AgentIdentity) -> bool {
         match self {
-            Self::Credential(id) => identity.credential_id() == Some(id.as_str()),
+            // A broker-issued credential dies with its parent.
+            Self::Credential(id) => {
+                identity.credential_id() == Some(id.as_str()) || identity.issued_from() == Some(id.as_str())
+            }
             Self::Agent(id) => identity.id().as_str() == id,
             Self::User(id) => identity.on_behalf_of().is_some_and(|user| user.as_str() == id),
         }

@@ -1,3 +1,5 @@
+mod support;
+
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -142,7 +144,7 @@ fn target_parsing_rejects_unknown_kinds_and_blank_targets() {
 
 #[test]
 fn credential_id_is_carried_and_must_be_unique() {
-    let store = CredentialStore::parse(
+    let store = support::parse(
         r#"{ "credentials": [ { "id": "cred-1", "token": "t", "agent_id": "a", "roles": [] } ] }"#,
     )
     .unwrap();
@@ -151,7 +153,7 @@ fn credential_id_is_carried_and_must_be_unique() {
     let duplicate = r#"{ "credentials": [
         { "id": "same", "token": "t1", "agent_id": "a", "roles": [] },
         { "id": "same", "token": "t2", "agent_id": "a", "roles": [] } ] }"#;
-    assert!(CredentialStore::parse(duplicate).is_err());
+    assert!(support::parse(duplicate).is_err());
 }
 
 #[test]

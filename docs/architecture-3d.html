@@ -68,10 +68,10 @@
   <span><i style="background:#3fb950"></i>Autorisé</span>
   <span><i style="background:#f85149"></i>Refusé</span>
   <span><i style="background:#d29922"></i>Approbation</span>
-  <span><i style="background:#a371f7"></i>v0.5 — à faire</span>
+  <span><i style="background:#a371f7"></i>v0.5 — fait</span>
 </div>
 
-<div id="hint">Astuce : clique sur « Montrer v0.5 » pour voir la partie manquante.</div>
+<div id="hint">Astuce : clique sur « Montrer v0.5 » pour voir la couche v0.5.</div>
 
 <div id="panel">
   <div class="tag">cliquer un bloc</div>
@@ -231,18 +231,19 @@ const v5items = [
   { t:'Délégation user→agent ✓', d:"FAIT. Un jeton peut dire « cet agent agit pour Alice ». L'agent n'a jamais plus de rôles qu'Alice (vérifié au démarrage), et l'audit enregistre le mandant (on_behalf_of)." },
   { t:'Permissions expirables ✓', d:"FAIT. Un jeton peut être lié à une tâche : périmètre d'opérations (hors périmètre = Deny audité par la gateway) et durée de vie (expiré = refusé à l'authentification)." },
   { t:'Révocation ✓', d:"FAIT. Un administrateur révoque un credential, un agent ou toutes les délégations d'un humain via l'outil credentials.revoke (autorisé + audité). Effet immédiat, persisté ; le jeton est refusé à l'authentification (revoked_token)." },
-  { t:'Credential broker', d:"L'agent n'obtient jamais les secrets en clair : un courtier injecte les identifiants au moment de l'appel." },
+  { t:'Credential broker ✓', d:"FAIT. Plus aucun jeton en clair sur disque (empreintes SHA-256). Le broker émet à la demande des jetons courts liés à une tâche, sans jamais plus de droits que le parent, avec rotation et révocation en cascade." },
+  { t:'Politique versionnée ✓', d:"FAIT. policy.reload recharge la politique sans redémarrer ; une révision qui recule ou un contenu modifié sans nouvelle révision est refusé ; historique horodaté avec l'empreinte du fichier." },
 ];
 v5items.forEach((it,i)=>{
-  const g = node({ x:-8 + i*4, y:7.5, z:-2, w:3.4, h:2.2, d:1.2, edge:COL.v5, wire:true,
-    title:it.t, tag:'v0.5 — à faire', desc:it.d, cls:'v5' });
+  const g = node({ x:-9 + i*3.6, y:7.5, z:-2, w:3.4, h:2.2, d:1.2, edge:COL.v5, wire:true,
+    title:it.t, tag:'v0.5 — fait', desc:it.d, cls:'v5' });
   g.visible = false;
   v5group.push(g);
 });
 // dedicated v5 title via CSS2D stored to toggle
 const v5titleGroup = new THREE.Group(); v5titleGroup.position.set(2,10.6,-2); scene.add(v5titleGroup);
 const v5titleEl = document.createElement('div');
-v5titleEl.className='lbl v5'; v5titleEl.innerHTML='v0.5 — IDENTITÉ · DÉLÉGATION · SECRETS<span class="s">la couche manquante</span>';
+v5titleEl.className='lbl v5'; v5titleEl.innerHTML='v0.5 — IDENTITÉ · DÉLÉGATION · SECRETS<span class="s">la couche ajoutée</span>';
 const v5titleObj = new CSS2DObject(v5titleEl); v5titleGroup.add(v5titleObj); v5titleGroup.visible=false;
 
 // link v5 down to the agent↔gateway boundary (where identity enters)

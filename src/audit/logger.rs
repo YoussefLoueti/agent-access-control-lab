@@ -7,6 +7,7 @@ use serde_json::{Value, json};
 
 use super::{AuditRecord, ExecutionAuditRecord, ExecutionStatus};
 use crate::authz::{DenialReason, Effect};
+use crate::identity::AgentIdentity;
 
 /// Appends authorization and execution audit records to a JSONL file.
 pub struct AuditLogger {
@@ -26,21 +27,7 @@ impl AuditLogger {
             "record_type": "authorization",
             "request_id": record.request_id().as_str(),
             "timestamp": timestamp,
-            "identity": {
-                "agent_id": record.identity().id().as_str(),
-                "roles": record.identity()
-                    .roles()
-                    .iter()
-                    .map(|role| role.as_str())
-                    .collect::<Vec<_>>(),
-                // The human user the agent acted for (null = acting on its own).
-                "credential_id": record.identity().credential_id(),
-                "on_behalf_of": record.identity().on_behalf_of().map(|user| user.as_str()),
-                // Task binding of the credential (null = not task-bound).
-                "task": record.identity().task(),
-                "scope": record.identity().scope(),
-                "expires_at": record.identity().expires_at().and_then(unix_seconds)
-            },
+            "identity": identity_value(record.identity()),
             "tool": record.tool().as_str(),
             "operation": record.operation().as_str(),
             "decision": {
@@ -118,6 +105,21 @@ impl AuditLogger {
         self.write_entry(&entry)
     }
 
+    /// Appends one credential-broker event (`issued` or `rotated`).
+    ///
+    /// Records the non-secret credential id, its parent, task, scope and
+    /// expiry — never the token itself.
+    pub fn append_credential_event(&self, event: &str, identity: &AgentIdentity) -> io::Result<()> {
+        let entry = json!({
+            "record_type": "credential",
+            "timestamp": timestamp_value(SystemTime::now())?,
+            "event": event,
+            "identity": identity_value(identity),
+        });
+
+        self.write_entry(&entry)
+    }
+
     /// Serializes one JSON entry and appends it as a single line.
     fn write_entry(&self, entry: &Value) -> io::Result<()> {
         if let Some(parent) = self.path.parent()
@@ -143,6 +145,23 @@ impl AuditLogger {
 
         Ok(())
     }
+}
+
+/// The audited view of an identity. Contains no secret.
+fn identity_value(identity: &AgentIdentity) -> Value {
+    json!({
+        "agent_id": identity.id().as_str(),
+        "roles": identity.roles().iter().map(|role| role.as_str()).collect::<Vec<_>>(),
+        "credential_id": identity.credential_id(),
+        // Parent credential of a broker-issued credential (null otherwise).
+        "issued_from": identity.issued_from(),
+        // The human user the agent acted for (null = acting on its own).
+        "on_behalf_of": identity.on_behalf_of().map(|user| user.as_str()),
+        // Task binding of the credential (null = not task-bound).
+        "task": identity.task(),
+        "scope": identity.scope(),
+        "expires_at": identity.expires_at().and_then(unix_seconds)
+    })
 }
 
 /// Seconds since the Unix epoch, or `None` for a pre-epoch instant.

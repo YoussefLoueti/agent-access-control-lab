@@ -38,14 +38,14 @@
   - [x] Enforce authorization before forwarding requests
   - [x] Define failure behavior for audit and policy-loading errors (fail-closed)
 
-- [ ] **v0.5 — Identity, Delegation, and Production-Oriented Controls**
+- [x] **v0.5 — Identity, Delegation, and Production-Oriented Controls**
   - [x] Authenticated identity integration (bearer token → credential store; roles never taken from the request; failed authentication audited)
   - [x] Human user identity model (`UserId`, `UserIdentity`; a user's roles cap any agent acting for them)
   - [x] User-to-agent delegation model (`on_behalf_of` in credentials; no escalation beyond the user, checked at load; delegating user audited)
   - [x] Task-scoped and expiring permissions (`task`, `scope`, `ttl_seconds` per credential; out-of-scope denied and audited by the gateway; expired tokens refused at authentication)
   - [x] Delegation revocation handling (revoke a credential, an agent or a user's delegations via the mediated `credentials.revoke` tool; immediate, persisted, audited; checked at authentication)
-  - [ ] Credential broker and secure credential handling
-  - [ ] Policy versioning and controlled policy updates
+  - [x] Credential broker and secure credential handling (only SHA-256 token hashes stored; on-demand, task-scoped, 256-bit broker tokens derived from an authenticated parent with no escalation, absolute expiry capped by the parent, rotation, cascade revocation; issuance audited without the secret)
+  - [x] Policy versioning and controlled policy updates (hot reload via the mediated `policy.reload` tool; strictly increasing revisions, same `policy_id`, content change requires a new revision; invalid files keep the current policy; SHA-256-stamped JSONL history; startup refuses a rolled-back revision)
 
 ## Out of scope for the current prototype
 

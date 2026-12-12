@@ -6,6 +6,8 @@ use std::time::{Duration, SystemTime};
 
 use serde::Deserialize;
 
+use crate::digest::sha256_hex;
+
 use super::{AgentId, AgentIdentity, Role, UserId, UserIdentity};
 
 /// A store of agent credentials.
@@ -16,11 +18,12 @@ use super::{AgentId, AgentIdentity, Role, UserId, UserIdentity};
 /// cannot present a known token has no authenticated identity and must be
 /// refused (fail-closed).
 ///
-/// Prototype limitation — tokens are stored in plaintext in a local JSON
-/// file. A production broker would use hashed/rotated secrets from a secret
-/// manager (see v0.5 credential broker).
+/// No secret is stored: the file and the memory only hold the SHA-256 of
+/// each token (`token_sha256`). A leaked `credentials.json` does not reveal
+/// any usable token. Tokens are long random values, so an unsalted fast
+/// hash is enough (a password would need a slow, salted hash instead).
 pub struct CredentialStore {
-    by_token: HashMap<String, AgentIdentity>,
+    by_hash: HashMap<String, AgentIdentity>,
 }
 
 impl CredentialStore {
@@ -39,17 +42,17 @@ impl CredentialStore {
         let issued_at = SystemTime::now();
 
         let users = parse_users(config.users)?;
-        let mut by_token = HashMap::new();
+        let mut by_hash = HashMap::new();
         let mut ids = std::collections::HashSet::new();
 
         for (index, entry) in config.credentials.into_iter().enumerate() {
             let position = index + 1;
-            let token = entry.token.trim().to_owned();
+            let hash = entry.token_sha256.trim().to_ascii_lowercase();
 
-            if token.is_empty() {
-                return Err(CredentialError::EmptyToken { position });
+            if hash.len() != 64 || !hash.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+                return Err(CredentialError::InvalidTokenHash { position });
             }
-            if by_token.contains_key(&token) {
+            if by_hash.contains_key(&hash) {
                 return Err(CredentialError::DuplicateToken { position });
             }
 
@@ -108,14 +111,14 @@ impl CredentialStore {
                 identity = identity.expiring_at(deadline);
             }
 
-            by_token.insert(token, identity);
+            by_hash.insert(hash, identity);
         }
 
-        if by_token.is_empty() {
+        if by_hash.is_empty() {
             return Err(CredentialError::NoCredentials);
         }
 
-        Ok(Self { by_token })
+        Ok(Self { by_hash })
     }
 
     /// Authenticates a bearer token and returns the identity it proves.
@@ -138,7 +141,10 @@ impl CredentialStore {
             return Err(AuthError::MissingToken);
         }
 
-        let identity = self.by_token.get(token).ok_or(AuthError::UnknownToken)?;
+        let identity = self
+            .by_hash
+            .get(&sha256_hex(token.as_bytes()))
+            .ok_or(AuthError::UnknownToken)?;
 
         if identity.is_expired_at(now) {
             return Err(AuthError::ExpiredToken);
@@ -149,12 +155,12 @@ impl CredentialStore {
 
     /// Returns the number of credentials in the store.
     pub fn len(&self) -> usize {
-        self.by_token.len()
+        self.by_hash.len()
     }
 
     /// Checks whether the store contains no credentials.
     pub fn is_empty(&self) -> bool {
-        self.by_token.is_empty()
+        self.by_hash.is_empty()
     }
 }
 
@@ -215,7 +221,7 @@ fn delegate(
 }
 
 /// Validates a scope: a non-empty list of `tool.operation` entries.
-fn parse_scope(entries: Vec<String>, position: usize) -> Result<Vec<String>, CredentialError> {
+pub(super) fn parse_scope(entries: Vec<String>, position: usize) -> Result<Vec<String>, CredentialError> {
     if entries.is_empty() {
         return Err(CredentialError::InvalidScope {
             position,
@@ -244,7 +250,8 @@ fn parse_scope(entries: Vec<String>, position: usize) -> Result<Vec<String>, Cre
 pub enum CredentialError {
     Io(io::Error),
     Json(serde_json::Error),
-    EmptyToken { position: usize },
+    /// `token_sha256` must be 64 hex characters.
+    InvalidTokenHash { position: usize },
     DuplicateToken { position: usize },
     InvalidIdentity { position: usize, reason: String },
     InvalidUser { position: usize, reason: String },
@@ -309,7 +316,8 @@ struct CredentialConfig {
     /// Stable, non-secret id used to revoke this credential and in the audit.
     #[serde(default)]
     id: Option<String>,
-    token: String,
+    /// SHA-256 (hex) of the bearer token. The token itself is never stored.
+    token_sha256: String,
     agent_id: String,
     roles: Vec<String>,
     /// Human user this agent acts for (delegation). Absent = the agent acts

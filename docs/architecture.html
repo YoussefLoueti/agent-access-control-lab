@@ -102,14 +102,16 @@
 <div class="tree"><span class="dir">agent-access-control-lab/</span>
 ├─ Cargo.toml                 <span class="cmt"># manifeste du crate + dépendances</span>
 ├─ policy.json                <span class="cmt"># la politique d'autorisation (règles)</span>
-├─ credentials.json           <span class="cmt"># v0.5 : humains + jetons → identité (agent, rôles, mandant, tâche)</span>
-├─ <span class="dir">state/</span>
-│  └─ revocations.jsonl       <span class="cmt"># v0.5 : révocations persistées (créé à la 1re révocation, ignoré par git)</span>
+├─ credentials.json           <span class="cmt"># v0.5 : humains + empreintes SHA-256 des jetons → identité (aucun secret en clair)</span>
+├─ <span class="dir">state/</span>                     <span class="cmt"># ignoré par git</span>
+│  ├─ revocations.jsonl       <span class="cmt"># v0.5 : révocations persistées (créé à la 1re révocation)</span>
+│  └─ policy-history.jsonl    <span class="cmt"># v0.5 : historique des révisions de politique (créé au démarrage)</span>
 ├─ README.md
 ├─ <span class="dir">data/</span>
 │  └─ database.json           <span class="cmt"># magasin de données réel (alerts/users/incidents)</span>
 ├─ <span class="dir">src/</span>
 │  ├─ lib.rs                  <span class="cmt"># déclare les modules de la bibliothèque</span>
+│  ├─ digest.rs               <span class="cmt"># v0.5 : SHA-256 (jetons, historique de politique)</span>
 │  ├─ main.rs                 <span class="cmt"># démo en terminal (4 scénarios)</span>
 │  ├─ <span class="dir">bin/</span>
 │  │  ├─ server.rs            <span class="cmt"># serveur HTTP : auth par jeton + endpoints + MCP/JSON-RPC</span>
@@ -137,8 +139,9 @@
     <tr><th>Fichier</th><th>Responsabilité</th></tr>
     <tr><td><code>agent.rs</code></td><td>Types <code>Role</code>, <code>AgentId</code>, <code>AgentIdentity</code> — validés (pas de chaîne vide/invalide).</td></tr>
     <tr><td><code>user.rs</code></td><td><strong>v0.5.</strong> <code>UserId</code>, <code>UserIdentity</code> : l'humain (ex. Alice) et ses rôles. Ses rôles sont le <em>plafond</em> de tout agent qui agit pour lui.</td></tr>
-    <tr><td><code>credentials.rs</code></td><td><strong>v0.5.</strong> <code>CredentialStore</code> : charge et valide <code>credentials.json</code> (humains + jetons), vérifie qu'aucune délégation ne dépasse son humain, puis <code>authenticate(jeton)</code> renvoie l'identité prouvée — ou <code>AuthError</code> (<code>MissingToken</code> / <code>UnknownToken</code> / <code>ExpiredToken</code>).</td></tr>
-    <tr><td><code>revocation.rs</code></td><td><strong>v0.5.</strong> <code>RevocationList</code> : la liste des révocations (credential, agent ou utilisateur), vérifiée à chaque authentification (<code>RevokedToken</code>) et persistée en JSONL.</td></tr>
+    <tr><td><code>credentials.rs</code></td><td><strong>v0.5.</strong> <code>CredentialStore</code> : charge et valide <code>credentials.json</code> (humains + jetons), vérifie qu'aucune délégation ne dépasse son humain, puis <code>authenticate(jeton)</code> hache le jeton (SHA-256), cherche l'empreinte et renvoie l'identité prouvée — ou <code>AuthError</code> (<code>MissingToken</code> / <code>UnknownToken</code> / <code>ExpiredToken</code>).</td></tr>
+    <tr><td><code>broker.rs</code></td><td><strong>v0.5.</strong> <code>CredentialBroker</code> : émet à la demande des jetons aléatoires courts, liés à une tâche, dérivés d'un parent (jamais plus de droits), avec rotation. Seules les empreintes sont gardées, en mémoire.</td></tr>
+    <tr><td><code>revocation.rs</code></td><td><strong>v0.5.</strong> <code>RevocationList</code> : la liste des révocations (credential, agent ou utilisateur), vérifiée à chaque authentification (<code>RevokedToken</code>) et persistée en JSONL. Révoquer un credential coupe aussi les jetons du broker émis depuis lui.</td></tr>
     <tr><td><code>mod.rs</code></td><td>Expose les types du module.</td></tr>
   </table>
 </div>
@@ -161,6 +164,7 @@
     <tr><td><code>policy.rs</code></td><td><code>Policy</code> + <code>PolicyMetadata</code> : l'ensemble des règles et ses métadonnées.</td></tr>
     <tr><td><code>engine.rs</code></td><td><code>PolicyEngine::evaluate</code> : applique <em>default-deny</em> et <em>deny-overrides</em>.</td></tr>
     <tr><td><code>loader.rs</code></td><td><code>PolicyLoader</code> / <code>LoadedPolicy</code> : lit <code>policy.json</code> et le <strong>valide</strong> (schéma, IDs, doublons…).</td></tr>
+    <tr><td><code>store.rs</code></td><td><strong>v0.5.</strong> <code>PolicyStore</code> : la politique en vigueur, rechargeable à chaud (<code>reload</code>), révisions strictement croissantes, historique JSONL horodaté avec l'empreinte SHA-256 du fichier, refus de démarrer sur une révision plus ancienne.</td></tr>
     <tr><td><code>mod.rs</code></td><td>Expose les types du module.</td></tr>
   </table>
 </div>
@@ -173,6 +177,7 @@
     <tr><td><code>executor.rs</code></td><td>Le trait <code>ToolExecutor</code> + <code>MockToolExecutor</code> (fausses données) + <code>ExecutionResult</code> / <code>ExecutionError</code>.</td></tr>
     <tr><td><code>file_executor.rs</code></td><td><code>FileToolExecutor</code> : le <strong>vrai</strong> exécuteur, lit/écrit <code>data/database.json</code>.</td></tr>
     <tr><td><code>revocation_executor.rs</code></td><td><strong>v0.5.</strong> <code>RevocationExecutor</code> : exécute l'outil <code>credentials.revoke</code> — seulement après la gateway (authentification, politique, audit).</td></tr>
+    <tr><td><code>policy_executor.rs</code></td><td><strong>v0.5.</strong> <code>PolicyReloadExecutor</code> : exécute <code>policy.reload</code> ; un refus (révision qui recule…) devient un échec d'exécution audité avec son motif.</td></tr>
     <tr><td><code>mod.rs</code></td><td>Expose les types du module.</td></tr>
   </table>
 </div>
@@ -313,6 +318,8 @@ Choisis un agent (<span class="pill allow">Analyste</span>, <span class="pill ap
   <tr><td><code>tok-bob-triage</code> <span class="muted">(cred-bob-triage)</span></td><td>soc-admin-agent</td><td>administrator, analyst</td><td>bob — tâche <code>triage-incident-42</code>, périmètre <code>database.read</code>, <strong>1 h</strong></td></tr>
   <tr><td><code>tok-bob-quick</code> <span class="muted">(cred-bob-quick)</span></td><td>soc-admin-agent</td><td>analyst</td><td>bob — tâche <code>quick-lookup</code>, périmètre <code>database.read</code>, <strong>2 min</strong></td></tr>
 </table>
+<p class="muted"><code>credentials.json</code> ne contient que les <strong>empreintes</strong> de ces jetons (<code>token_sha256</code>).
+Pour ajouter un jeton : <code>printf '%s' 'mon-jeton' | sha256sum</code>, puis coller l'empreinte.</p>
 <p class="muted">Révoquer depuis la console : panneau <em>Révocation</em> (colonne de droite), avec le jeton d'un administrateur.
 Pour remettre la démo à zéro : arrêter le serveur puis supprimer <code>state/revocations.jsonl</code>.</p>
 <p class="muted">L'apparence de la console (couleurs, typographie, composants, scène 3D) suit
@@ -325,6 +332,20 @@ Pour remettre la démo à zéro : arrêter le serveur puis supprimer <code>state
            "arguments":{"kind":"user","target":"alice"}}'
 
 curl http://127.0.0.1:3002/revocations   # la liste (sans aucun secret)</code></pre>
+
+<h3>Credential broker en ligne de commande</h3>
+<pre><code># émettre un jeton de 5 min, lecture seule, pour une tâche
+curl -X POST http://127.0.0.1:3002/broker/issue   -H "content-type: application/json"   --data '{"token":"tok-analyst","task":"enquete-7","scope":["database.read"],"ttl_seconds":300}'
+
+# rotation (l'ancien jeton meurt immédiatement)
+curl -X POST http://127.0.0.1:3002/broker/rotate   -H "content-type: application/json" --data '{"token":"brk_…"}'
+
+curl http://127.0.0.1:3002/broker            # jetons actifs (identifiants seulement)</code></pre>
+
+<h3>Recharger la politique sans redémarrer</h3>
+<pre><code>curl -X POST http://127.0.0.1:3002/authorize   -H "content-type: application/json"   --data '{"token":"tok-admin","tool":"policy","operation":"reload","arguments":{}}'
+
+curl http://127.0.0.1:3002/policy/history    # révisions acceptées (qui, quand, SHA-256)</code></pre>
 
 <h3>Appeler l'endpoint MCP / JSON-RPC directement</h3>
 <p>Lister les outils&nbsp;:</p>
@@ -356,12 +377,14 @@ la raison et la règle — l'outil n'est jamais appelé. Un jeton absent ou inco
   <tr><td><strong>Config validée strictement</strong></td><td>Schéma, IDs, doublons, champs inconnus : une politique mal écrite est rejetée au chargement, pas découverte en production.</td></tr>
   <tr><td><strong>Exécuteur découplé (trait)</strong></td><td>Mock, fichier réel, ou un vrai connecteur demain : on branche sans toucher à la logique de sécurité.</td></tr>
   <tr><td><strong>Identité authentifiée</strong></td><td>v0.5 : un agent ne peut plus s'inventer des rôles. Sans jeton valide, rien ne passe, et chaque tentative refusée est tracée.</td></tr>
+  <tr><td><strong>Aucun secret stocké</strong></td><td>v0.5 : seules des empreintes SHA-256 sont sur disque ; les jetons du broker sont courts, liés à une tâche, tournants et révocables en cascade.</td></tr>
+  <tr><td><strong>Politique versionnée</strong></td><td>v0.5 : rechargement à chaud, révisions strictement croissantes, historique audité, aucun retour arrière possible même par redémarrage.</td></tr>
   <tr><td><strong>3 interfaces + tests verts</strong></td><td>Terminal, HTTP/dashboard, MCP/JSON-RPC, le tout couvert par une suite de tests d'intégration.</td></tr>
 </table>
 <div class="note">
-  <strong>Honnêteté sur les limites :</strong> les jetons sont en clair dans un fichier local (pas encore de hachage ni de rotation),
-  l'approbation humaine est un prototype, l'audit est un fichier JSONL local (pas un stockage central inviolable),
-  et le déploiement est mono-nœud. Credential broker et versioning contrôlé de la politique restent à faire (v0.5).
+  <strong>Honnêteté sur les limites :</strong> les jetons statiques sont des empreintes dans un fichier local (pas un coffre-fort
+  de secrets type Vault), les jetons du broker vivent en mémoire d'un seul serveur, l'approbation humaine est un prototype,
+  l'audit et l'historique de politique sont des fichiers JSONL locaux (ni signés, ni centralisés), et le déploiement est mono-nœud.
 </div>
 
 <h2>8. v0.5 — L'identité authentifiée (le concept)</h2>
@@ -453,7 +476,7 @@ la raison et la règle — l'outil n'est jamais appelé. Un jeton absent ou inco
     { "user_id": "bob",   "roles": ["administrator", "analyst"] }
   ],
   "credentials": [
-    { "token": "tok-admin-for-alice", "agent_id": "soc-admin-agent",
+    { "token_sha256": "…empreinte de tok-admin-for-alice…", "agent_id": "soc-admin-agent",
       "roles": ["analyst"], "on_behalf_of": "alice" }
   ]
 }</code></pre>
@@ -510,7 +533,7 @@ la carte Identité affiche « pour le compte de alice », et la suppression est 
 <div class="note">
   <strong>Limite assumée (prototype) :</strong> la durée de vie démarre au <em>chargement</em> de <code>credentials.json</code>
   (le serveur « émet » les jetons à son démarrage). Redémarrer le serveur ré-émet donc le jeton de 2 minutes.
-  Un vrai <em>credential broker</em> (tâche suivante) émettra chaque jeton à la demande, avec une échéance absolue.
+  Le <em>credential broker</em> (section 12) règle cela : il émet chaque jeton à la demande, avec une échéance absolue.
 </div>
 
 <p class="muted">Dans la console : choisis <em>Tâche Bob · 1 h</em> → la carte Identité montre la tâche, le périmètre et un
@@ -562,17 +585,110 @@ compte à rebours. <em>lire alerts</em> passe ; <em>supprimer alerts</em> est bl
   le jeton qui sert à révoquer. C'est le comportement attendu d'un agent compromis — mais en démo, on peut s'enfermer dehors.
 </div>
 
-<div class="note">
-  <strong>Ce qui reste dans v0.5 :</strong> un vrai <em>credential broker</em> (jetons hachés, émission à la demande avec
-  échéance absolue, rotation, secrets jamais exposés à l'agent) et le <em>versioning contrôlé</em> de la politique
-  (rechargement sans redémarrage, historique des révisions, refus d'une révision qui recule).
+<h2>12. v0.5 — Le credential broker et les jetons hachés (le concept)</h2>
+<p>
+  <strong>Le problème qu'on corrige.</strong> Deux faiblesses restaient. <em>Un</em> : les jetons étaient écrits en clair dans
+  <code>credentials.json</code> — qui lit le fichier (sauvegarde, dépôt git, poste volé) possède tous les accès.
+  <em>Deux</em> : un agent recevait un jeton large et longue durée, alors qu'il n'a besoin, pour une tâche, que d'un accès
+  étroit pendant quelques minutes. S'il le perd (logs, mémoire, prompt injection), la fuite est grave.
+</p>
+
+<p><strong>Partie 1 — plus aucun secret stocké.</strong> <code>credentials.json</code> ne contient plus que l'empreinte
+<code>token_sha256</code> de chaque jeton. À chaque requête, le serveur calcule le SHA-256 du jeton présenté et cherche
+l'empreinte. Le jeton lui-même n'existe que chez l'agent.</p>
+<table>
+  <tr><th>Avant</th><th>Maintenant</th></tr>
+  <tr><td><code>"token": "tok-analyst"</code></td><td><code>"token_sha256": "401d79…7b95c29"</code> (64 caractères hexadécimaux)</td></tr>
+  <tr><td>Fichier volé = tous les accès</td><td>Fichier volé = des empreintes inutilisables (SHA-256 n'est pas réversible)</td></tr>
+  <tr><td>Ancien format accepté</td><td>Un champ <code>token</code> en clair est <strong>refusé au démarrage</strong> (fail-closed, testé)</td></tr>
+</table>
+
+<p><strong>Partie 2 — le broker émet des jetons à la demande.</strong> Un agent déjà authentifié demande au broker un
+jeton <em>pour une tâche précise</em>&nbsp;:</p>
+<pre><code>POST /broker/issue
+{ "token": "tok-analyst", "task": "enquete-incident-7",
+  "scope": ["database.read"], "ttl_seconds": 300 }
+
+→ { "ok": true, "credential_id": "brk-e4e6ad77", "issued_from": "cred-analyst",
+    "token": "brk_6361559b…",  ← montré UNE seule fois, jamais stocké
+    "scope": ["database.read"], "expires_at": 1797119434 }</code></pre>
+
+<div class="pipe">
+  <div class="stage"><div class="n">1 · Émission</div><div class="t">Parent authentifié</div><div class="d">Jeton aléatoire de 256 bits (générateur du système). Seule son empreinte est gardée, en mémoire.</div></div>
+  <div class="stage"><div class="n">2 · Usage</div><div class="t">Comme un autre jeton</div><div class="d">Même pipeline : auth → périmètre → politique → audit. <code>identity.issued_from</code> dit d'où il vient.</div></div>
+  <div class="stage"><div class="n">3 · Rotation</div><div class="t">POST /broker/rotate</div><div class="d">Nouveau jeton, même droits, même échéance. L'ancien meurt <em>à l'instant</em>.</div></div>
+  <div class="stage"><div class="n">4 · Fin</div><div class="t">Échéance absolue</div><div class="d">Refusé (<code>expired_token</code>). Un redémarrage tue aussi tous les jetons émis.</div></div>
 </div>
+
+<p><strong>Les garanties — aucune escalade possible par le broker&nbsp;:</strong></p>
+<table>
+  <tr><th>Garantie</th><th>Comment</th></tr>
+  <tr><td>Mêmes rôles, même mandant</td><td>Le jeton enfant copie l'agent, les rôles et <code>on_behalf_of</code> du parent. Il ne peut rien obtenir de plus.</td></tr>
+  <tr><td>Périmètre ⊆ parent</td><td>Demander <code>database.delete</code> avec un parent limité à <code>database.read</code> → <code>scope_exceeds_parent</code>.</td></tr>
+  <tr><td>Échéance ≤ parent</td><td>Durée max 1 h, et jamais après l'échéance du parent (ramenée automatiquement).</td></tr>
+  <tr><td>Pas de jeton de jeton</td><td>Un jeton émis ne peut pas en émettre un autre (<code>issued_credential_cannot_issue</code>) : la chaîne reste à un niveau, donc révocable.</td></tr>
+  <tr><td>Révocation en cascade</td><td>Révoquer <code>cred-analyst</code> coupe aussi tous les <code>brk-…</code> émis depuis lui (testé en direct).</td></tr>
+  <tr><td>Borné</td><td>256 jetons actifs maximum : un agent fou ne peut pas remplir la mémoire.</td></tr>
+  <tr><td>Secret jamais écrit</td><td>Ni dans l'audit (seulement <code>credential_id</code>), ni sur disque ; réponse <code>Cache-Control: no-store</code>. Si l'audit échoue, le jeton est <strong>retenu</strong> (fail-closed).</td></tr>
+</table>
+
+<table>
+  <tr><th>Choix de conception</th><th>Pourquoi</th></tr>
+  <tr><td>SHA-256 simple (sans sel, rapide)</td><td>Suffisant pour des jetons aléatoires longs : on ne peut pas les deviner. Un <em>mot de passe</em> humain demanderait un hachage lent et salé (Argon2).</td></tr>
+  <tr><td>Jetons émis gardés <strong>en mémoire</strong></td><td>Un redémarrage les invalide tous : en cas de doute, on repart propre. Les jetons statiques, eux, restent dans le fichier.</td></tr>
+  <tr><td>Pas de règle de politique pour émettre</td><td>Le broker ne peut que <em>réduire</em> les droits de l'appelant ; chaque émission/rotation est tout de même auditée (<code>record_type: "credential"</code>).</td></tr>
+  <tr><td>Préfixe <code>brk_</code></td><td>Un scanner de secrets (dépôt, logs) reconnaît un jeton du broker qui aurait fuité.</td></tr>
+</table>
+
+<p class="muted">Dans la console : panneau <em>Credential broker</em> (colonne de droite). Choisis <em>Analyste</em>, clique <em>Émettre</em>,
+puis <em>Utiliser ce jeton</em> et <em>lire alerts</em> → autorisé, la carte Identité affiche « émis de cred-analyst · broker ».
+Choisis <em>supprimer alerts</em> → refusé <code>out_of_scope</code>. <em>Rotation</em> → l'ancien jeton est refusé.</p>
+
+<h2>13. v0.5 — Le versioning contrôlé de la politique (le concept)</h2>
+<p>
+  <strong>Le problème qu'on corrige.</strong> Changer une règle obligeait à redémarrer la gateway (coupure de service).
+  Pire : rien n'empêchait de remettre une <em>ancienne</em> politique plus permissive (erreur ou attaquant), ou de modifier
+  une règle en silence sans changer de numéro — impossible ensuite de savoir quelle politique a autorisé quoi.
+</p>
+
+<p><strong>La règle maintenant.</strong> La politique se recharge <em>à chaud</em> via l'outil contrôlé <code>policy.reload</code>
+(<code>rule-005</code> : seul <code>administrator</code>), et chaque changement doit passer quatre contrôles&nbsp;:</p>
+<table>
+  <tr><th>Contrôle</th><th>Si ça échoue</th></tr>
+  <tr><td>Le fichier est valide (même validation qu'au démarrage)</td><td>Refusé — la politique en cours <strong>reste</strong></td></tr>
+  <tr><td>Même <code>policy_id</code></td><td>Refusé (<code>policy_id changed</code>)</td></tr>
+  <tr><td><code>revision</code> <strong>strictement plus grande</strong></td><td>Refusé (<code>revision went backwards (3 &lt; 4)</code>)</td></tr>
+  <tr><td>Contenu modifié ⇒ nouvelle révision</td><td>Refusé (<code>content changed but revision is still 3</code>)</td></tr>
+</table>
+
+<div class="pipe">
+  <div class="stage"><div class="n">rév. 3</div><div class="t">En vigueur</div><div class="d">Enregistrée au démarrage dans <code>state/policy-history.jsonl</code> avec son SHA-256.</div></div>
+  <div class="stage"><div class="n">rév. 4</div><div class="t">policy.reload</div><div class="d"><span class="pill allow">Allow</span> rule-005 → appliquée sans redémarrer, ajoutée à l'historique (qui, quand, empreinte).</div></div>
+  <div class="stage"><div class="n">rév. 3 remise</div><div class="t">Retour en arrière</div><div class="d"><span class="pill deny">refusé</span>, la 4 reste. Et au redémarrage : <strong>le serveur refuse de démarrer</strong>.</div></div>
+</div>
+
+<table>
+  <tr><th>Choix de conception</th><th>Pourquoi</th></tr>
+  <tr><td>Le rechargement passe par la <strong>gateway</strong></td><td>Changer la politique est le pouvoir le plus fort du système : il est authentifié, autorisé par la politique <em>en cours</em>, et audité (décision + résultat, avec le motif du refus).</td></tr>
+  <tr><td><strong>Instantané</strong> par requête (<code>Arc</code>)</td><td>Une requête en cours garde la politique avec laquelle elle a commencé : jamais un mélange de deux révisions.</td></tr>
+  <tr><td>Historique écrit <strong>avant</strong> d'appliquer</td><td>Une révision qu'on ne peut pas tracer n'est pas appliquée.</td></tr>
+  <tr><td>Anti-retour arrière au démarrage</td><td>Restaurer un vieux <code>policy.json</code> puis redémarrer ne contourne rien : <code>FATAL … RevisionWentBackwards</code> (testé en direct).</td></tr>
+  <tr><td>Empreinte SHA-256 du fichier</td><td>Prouve quel contenu exact était en vigueur : utile en enquête (« quelle règle a autorisé ça mardi&nbsp;? »).</td></tr>
+</table>
+
+<div class="note">
+  <strong>Remise à zéro d'une démo :</strong> serveur arrêté, supprimer <code>state/policy-history.jsonl</code> (et <code>state/revocations.jsonl</code>).
+  En production, cet historique serait signé et centralisé (piste future : politiques signées).
+</div>
+
+<p class="muted">Dans la console : panneau <em>Politique en vigueur</em> → <em>Recharger policy.json</em>. Fichier identique → « Politique inchangée ».
+Modifie <code>policy.json</code> en passant <code>revision</code> à 4 puis recharge → « Révision 4 en vigueur » et une ligne de plus dans l'historique.</p>
 
 <footer>
   Agent Access Control Lab — branche <code>master</code>. Prototype de recherche sécurité (OWASP ASI).
-  État : v0.1→v0.4 complètes ; v0.5 en cours — identité authentifiée ✅, modèle humain + délégation ✅,
-  permissions expirables et liées à une tâche ✅, révocation ✅.
-  Reste en v0.5 : credential broker, versioning contrôlé de la politique.
+  État : v0.1→v0.5 complètes — identité authentifiée ✅, modèle humain + délégation ✅,
+  permissions expirables et liées à une tâche ✅, révocation ✅, credential broker + jetons hachés ✅,
+  versioning contrôlé de la politique ✅.
 </footer>
 
 </div>

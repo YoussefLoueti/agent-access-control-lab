@@ -54,6 +54,8 @@ pub enum ExecutionError {
     InvalidArgument,
     /// The action took effect but could not be persisted.
     PersistenceFailed,
+    /// The action was refused by a safety check (e.g. a policy revision going backwards).
+    Refused(String),
 }
 
 /// A component that executes an authorized tool request.

@@ -9,6 +9,11 @@
 //! - `POST /authorize` -> authenticate the token, run the request through the gateway
 //! - `GET  /audit`     -> the audit trail as a JSON array
 //! - `GET  /policy`    -> the policy in force
+//! - `GET  /policy/history` -> every accepted policy revision
+//! - `GET  /revocations` -> the revocation list
+//! - `GET  /broker`     -> live broker-issued credentials (no secrets)
+//! - `POST /broker/issue`  -> issue a short-lived task credential
+//! - `POST /broker/rotate` -> swap a broker token for a new one
 //! - `POST /mcp`       -> MCP / JSON-RPC 2.0 (tools/list, tools/call)
 //!
 //! Identity (v0.5): callers present a bearer token. The token is checked
@@ -16,12 +21,13 @@
 //! store — never from the request body. No valid token, no request.
 
 use std::sync::Arc;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use axum::{
     Json, Router,
     extract::State,
-    response::Html,
+    http::header,
+    response::{Html, IntoResponse},
     routing::{get, post},
 };
 use serde::{Deserialize, Serialize};
@@ -34,10 +40,14 @@ use agent_access_control_lab::authz::{
 use agent_access_control_lab::gateway::{
     ApprovalResponse, GatewayError, GatewayOutcome, handle_request,
 };
-use agent_access_control_lab::identity::{AgentIdentity, AuthError, CredentialStore, RevocationList};
-use agent_access_control_lab::policy::{LoadedPolicy, PolicyLoader};
+use agent_access_control_lab::identity::{
+    AgentIdentity, AuthError, BrokerError, CredentialBroker, CredentialStore, IssueRequest,
+    IssuedCredential, RevocationList,
+};
+use agent_access_control_lab::policy::PolicyStore;
 use agent_access_control_lab::tools::{
-    ExecutionError, ExecutionResult, FileToolExecutor, RevocationExecutor, ToolExecutor, ToolRegistry,
+    ExecutionError, ExecutionResult, FileToolExecutor, PolicyReloadExecutor, RevocationExecutor,
+    ToolExecutor, ToolRegistry,
 };
 
 // Resolved from the package directory at build time so the server works
@@ -47,15 +57,20 @@ const AUDIT_PATH: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/audit/demo.jsonl"
 const DATA_PATH: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/data/database.json");
 const CREDENTIALS_PATH: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/credentials.json");
 const REVOCATIONS_PATH: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/state/revocations.jsonl");
+const POLICY_HISTORY_PATH: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/state/policy-history.jsonl");
+/// Broker limits: an issued credential lives at most 1 h, at most 256 live.
+const BROKER_MAX_TTL: Duration = Duration::from_secs(3600);
+const BROKER_MAX_LIVE: usize = 256;
 const ADDR: &str = "127.0.0.1:3002";
 
 /// Shared application state. Everything is immutable at the request boundary
-/// except the revocation list, which guards its own lock, and the logger,
-/// which only appends.
+/// except the revocation list, the broker and the policy store, which guard
+/// their own locks, and the logger, which only appends.
 struct AppState {
     credentials: CredentialStore,
+    broker: CredentialBroker,
     revocations: Arc<RevocationList>,
-    policy: LoadedPolicy,
+    policy: Arc<PolicyStore>,
     registry: ToolRegistry,
     executor: AppExecutor,
     logger: AuditLogger,
@@ -66,8 +81,10 @@ struct AppState {
 async fn main() {
     // Fail closed: without a valid policy there is no authorization, so the
     // gateway must refuse to start rather than serve requests undefended.
-    let policy = match PolicyLoader::load_file(POLICY_PATH) {
-        Ok(policy) => policy,
+    // The history also forbids starting on an older revision than one
+    // already accepted (no silent rollback).
+    let policy = match PolicyStore::open(POLICY_PATH, POLICY_HISTORY_PATH) {
+        Ok(policy) => Arc::new(policy),
         Err(error) => fatal(&format!("cannot load policy {POLICY_PATH}: {error:?}")),
     };
 
@@ -89,6 +106,8 @@ async fn main() {
         ("database", vec!["read", "delete"]),
         // Revocation is itself a mediated, audited tool call.
         ("credentials", vec!["revoke"]),
+        // So is changing the policy.
+        ("policy", vec!["reload"]),
     ];
     for (tool, operations) in tools {
         if let Err(error) = registry.register(
@@ -101,12 +120,14 @@ async fn main() {
 
     let state = Arc::new(AppState {
         credentials,
+        broker: CredentialBroker::new(BROKER_MAX_TTL, BROKER_MAX_LIVE),
         revocations: Arc::clone(&revocations),
-        policy,
+        policy: Arc::clone(&policy),
         registry,
         executor: AppExecutor {
             database: FileToolExecutor::new(DATA_PATH),
             credentials: RevocationExecutor::new(revocations),
+            policy: PolicyReloadExecutor::new(policy),
         },
         logger: AuditLogger::new(AUDIT_PATH),
         audit_path: AUDIT_PATH.to_owned(),
@@ -118,7 +139,11 @@ async fn main() {
         .route("/authorize", post(authorize))
         .route("/audit", get(audit))
         .route("/policy", get(policy_view))
+        .route("/policy/history", get(policy_history))
         .route("/revocations", get(revocations_view))
+        .route("/broker", get(broker_view))
+        .route("/broker/issue", post(broker_issue))
+        .route("/broker/rotate", post(broker_rotate))
         .route("/mcp", post(mcp))
         .with_state(state);
 
@@ -155,7 +180,7 @@ async fn classic() -> Html<&'static str> {
 /// Returns the loaded policy (metadata + rules) so the dashboard can show
 /// exactly which rules are in force.
 async fn policy_view(State(state): State<Arc<AppState>>) -> Json<Value> {
-    let loaded = &state.policy;
+    let loaded = state.policy.current();
     let rules: Vec<Value> = loaded
         .policy()
         .rules()
@@ -179,6 +204,14 @@ async fn policy_view(State(state): State<Arc<AppState>>) -> Json<Value> {
         },
         "rules": rules,
     }))
+}
+
+/// Every accepted policy revision (revision, file SHA-256, when, by whom).
+async fn policy_history(State(state): State<Arc<AppState>>) -> Json<Value> {
+    match state.policy.history() {
+        Ok(history) => Json(json!(history)),
+        Err(error) => Json(json!({ "error": format!("{error:?}") })),
+    }
 }
 
 async fn audit(State(state): State<Arc<AppState>>) -> Json<Vec<Value>> {
@@ -218,10 +251,12 @@ async fn authorize(
         }
     };
 
+    // A snapshot: a concurrent reload does not change this request's rules.
+    let policy = state.policy.current();
     let outcome = handle_request(
         &request,
         &state.registry,
-        state.policy.policy(),
+        policy.policy(),
         &state.executor,
         &state.logger,
         approve,
@@ -234,12 +269,14 @@ async fn authorize(
 struct AppExecutor {
     database: FileToolExecutor,
     credentials: RevocationExecutor,
+    policy: PolicyReloadExecutor,
 }
 
 impl ToolExecutor for AppExecutor {
     fn execute(&self, request: &ToolRequest) -> Result<ExecutionResult, ExecutionError> {
         match request.tool().as_str() {
             "credentials" => self.credentials.execute(request),
+            "policy" => self.policy.execute(request),
             _ => self.database.execute(request),
         }
     }
@@ -248,6 +285,116 @@ impl ToolExecutor for AppExecutor {
 /// Lists revocations (kind, target, when, by whom). Contains no secrets.
 async fn revocations_view(State(state): State<Arc<AppState>>) -> Json<Value> {
     Json(json!(state.revocations.list()))
+}
+
+// ----------------------------------------------------------------------------
+// Credential broker
+//
+// An authenticated agent asks for a short-lived credential bound to one task.
+// The broker can only narrow the caller's rights (same roles and delegation,
+// smaller scope, earlier expiry), so no policy rule is needed to allow it;
+// every issuance and rotation is audited, without the token.
+// ----------------------------------------------------------------------------
+
+#[derive(Deserialize)]
+struct IssueBody {
+    #[serde(default)]
+    token: String,
+    #[serde(default)]
+    task: String,
+    #[serde(default)]
+    scope: Vec<String>,
+    #[serde(default)]
+    ttl_seconds: u64,
+}
+
+#[derive(Deserialize)]
+struct RotateBody {
+    #[serde(default)]
+    token: String,
+}
+
+async fn broker_issue(State(state): State<Arc<AppState>>, Json(body): Json<IssueBody>) -> axum::response::Response {
+    let parent = match authenticate(&state, &body.token, "broker", "issue") {
+        Ok(identity) => identity,
+        Err(reason) => return broker_refusal(axum::http::StatusCode::UNAUTHORIZED, reason),
+    };
+    let request = IssueRequest {
+        task: body.task,
+        scope: body.scope,
+        ttl_seconds: body.ttl_seconds,
+    };
+    match state.broker.issue(&parent, request) {
+        Ok(issued) => broker_success(&state, "issued", issued),
+        Err(error) => broker_refusal(axum::http::StatusCode::BAD_REQUEST, broker_error_str(&error)),
+    }
+}
+
+async fn broker_rotate(State(state): State<Arc<AppState>>, Json(body): Json<RotateBody>) -> axum::response::Response {
+    // Revoked or expired tokens cannot be rotated into fresh ones.
+    if let Err(reason) = authenticate(&state, &body.token, "broker", "rotate") {
+        return broker_refusal(axum::http::StatusCode::UNAUTHORIZED, reason);
+    }
+    match state.broker.rotate(&body.token) {
+        Ok(issued) => broker_success(&state, "rotated", issued),
+        Err(error) => broker_refusal(axum::http::StatusCode::BAD_REQUEST, broker_error_str(&error)),
+    }
+}
+
+/// Live broker-issued credentials. Identities only — never a token.
+async fn broker_view(State(state): State<Arc<AppState>>) -> Json<Value> {
+    Json(json!(state.broker.live().iter().map(identity_json).collect::<Vec<_>>()))
+}
+
+/// Audits the event, then hands the token to the caller — once, uncached.
+/// If the audit write fails the token is withheld (fail-closed): nobody
+/// knows it, and it dies at its expiry.
+fn broker_success(state: &AppState, event: &str, issued: IssuedCredential) -> axum::response::Response {
+    if let Err(error) = state.logger.append_credential_event(event, &issued.identity) {
+        eprintln!("ERROR: could not audit credential {event}: {error}");
+        return broker_refusal(axum::http::StatusCode::INTERNAL_SERVER_ERROR, "audit_failed");
+    }
+    let mut body = identity_json(&issued.identity);
+    body["ok"] = json!(true);
+    body["event"] = json!(event);
+    body["token"] = json!(issued.token);
+    ([(header::CACHE_CONTROL, "no-store")], Json(body)).into_response()
+}
+
+fn broker_refusal(status: axum::http::StatusCode, reason: &str) -> axum::response::Response {
+    (status, Json(json!({ "ok": false, "error": reason }))).into_response()
+}
+
+fn broker_error_str(error: &BrokerError) -> &'static str {
+    match error {
+        BrokerError::EmptyTask => "empty_task",
+        BrokerError::InvalidScope(_) => "invalid_scope",
+        BrokerError::ScopeExceedsParent(_) => "scope_exceeds_parent",
+        BrokerError::InvalidTtl { .. } => "invalid_ttl",
+        BrokerError::IssuedCredentialCannotIssue => "issued_credential_cannot_issue",
+        BrokerError::ParentWithoutId => "parent_without_id",
+        BrokerError::TooManyLiveCredentials => "too_many_live_credentials",
+        BrokerError::Randomness => "randomness_unavailable",
+        BrokerError::NotRotatable => "not_rotatable",
+        BrokerError::Auth(error) => auth_str(*error),
+    }
+}
+
+/// Non-secret view of an identity.
+fn identity_json(identity: &AgentIdentity) -> Value {
+    json!({
+        "agent_id": identity.id().as_str(),
+        "roles": identity.roles().iter().map(|role| role.as_str()).collect::<Vec<_>>(),
+        "credential_id": identity.credential_id(),
+        "issued_from": identity.issued_from(),
+        "on_behalf_of": identity.on_behalf_of().map(|user| user.as_str()),
+        "task": identity.task(),
+        "scope": identity.scope(),
+        "expires_at": identity
+            .expires_at()
+            .and_then(|deadline| deadline.duration_since(UNIX_EPOCH).ok())
+            .map(|since_epoch| since_epoch.as_secs()),
+    })
 }
 
 /// Authenticates a bearer token, then checks it against the revocation list.
@@ -260,7 +407,12 @@ fn authenticate(
     tool: &str,
     operation: &str,
 ) -> Result<AgentIdentity, &'static str> {
-    let checked = state.credentials.authenticate(token).and_then(|identity| {
+    // Static credentials first, then broker-issued ones.
+    let found = match state.credentials.authenticate(token) {
+        Err(AuthError::UnknownToken) => state.broker.authenticate(token),
+        other => other,
+    };
+    let checked = found.and_then(|identity| {
         state.revocations.check(&identity)?;
         Ok(identity)
     });
@@ -314,6 +466,8 @@ struct AuthorizeResponse {
     on_behalf_of: Option<String>,
     /// Which credential proved the identity (non-secret id).
     credential_id: Option<String>,
+    /// Parent credential, when the credential was issued by the broker.
+    issued_from: Option<String>,
     /// Task the credential is bound to, its scope and its expiry (Unix s).
     task: Option<String>,
     scope: Option<Vec<String>>,
@@ -336,6 +490,7 @@ impl AuthorizeResponse {
             roles: Vec::new(),
             on_behalf_of: None,
             credential_id: None,
+            issued_from: None,
             task: None,
             scope: None,
             expires_at: None,
@@ -366,6 +521,7 @@ impl AuthorizeResponse {
         self.roles = identity.roles().iter().map(|role| role.as_str().to_owned()).collect();
         self.on_behalf_of = identity.on_behalf_of().map(|user| user.as_str().to_owned());
         self.credential_id = identity.credential_id().map(str::to_owned);
+        self.issued_from = identity.issued_from().map(str::to_owned);
         self.task = identity.task().map(str::to_owned);
         self.scope = identity.scope().map(<[String]>::to_vec);
         self.expires_at = identity
@@ -489,7 +645,9 @@ fn tools_list() -> Value {
                   "target": { "type": "string" }
                 },
                 "required": ["kind", "target"]
-              } }
+              } },
+            { "name": "policy.reload", "description": "Reload policy.json if it is a newer, valid revision",
+              "inputSchema": { "type": "object", "properties": {} } }
         ]
     })
 }
@@ -536,10 +694,12 @@ fn tools_call(state: &AppState, id: Value, params: &Value) -> Value {
         }
     };
 
+    // A snapshot: a concurrent reload does not change this request's rules.
+    let policy = state.policy.current();
     let outcome = handle_request(
         &request,
         &state.registry,
-        state.policy.policy(),
+        policy.policy(),
         &state.executor,
         &state.logger,
         approve,

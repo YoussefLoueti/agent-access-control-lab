@@ -58,6 +58,7 @@ pub struct AgentIdentity {
     scope: Option<Vec<String>>,
     expires_at: Option<SystemTime>,
     credential_id: Option<String>,
+    issued_from: Option<String>,
 }
 
 impl AgentIdentity {
@@ -78,6 +79,7 @@ impl AgentIdentity {
             scope: None,
             expires_at: None,
             credential_id: None,
+            issued_from: None,
         })
     }
 
@@ -90,6 +92,18 @@ impl AgentIdentity {
 
     pub fn credential_id(&self) -> Option<&str> {
         self.credential_id.as_deref()
+    }
+
+    /// Records the parent credential a broker-issued credential derives from,
+    /// so that revoking the parent also cuts every credential issued from it.
+    pub fn issued_from_credential(mut self, parent_id: impl Into<String>) -> Self {
+        self.issued_from = Some(parent_id.into());
+        self
+    }
+
+    /// The parent credential id, for broker-issued credentials.
+    pub fn issued_from(&self) -> Option<&str> {
+        self.issued_from.as_deref()
     }
 
     /// Labels the task this identity was issued for (audit traceability).

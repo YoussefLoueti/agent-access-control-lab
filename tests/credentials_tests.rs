@@ -1,3 +1,5 @@
+mod support;
+
 use agent_access_control_lab::identity::{AuthError, CredentialError, CredentialStore, Role};
 
 const STORE: &str = r#"{
@@ -9,7 +11,7 @@ const STORE: &str = r#"{
 
 #[test]
 fn valid_token_yields_identity_from_the_store() {
-    let store = CredentialStore::parse(STORE).unwrap();
+    let store = support::parse(STORE).unwrap();
 
     let identity = store.authenticate("tok-admin").unwrap();
 
@@ -21,19 +23,19 @@ fn valid_token_yields_identity_from_the_store() {
 
 #[test]
 fn token_is_trimmed_before_lookup() {
-    let store = CredentialStore::parse(STORE).unwrap();
+    let store = support::parse(STORE).unwrap();
     assert!(store.authenticate("  tok-analyst  ").is_ok());
 }
 
 #[test]
 fn unknown_token_is_rejected() {
-    let store = CredentialStore::parse(STORE).unwrap();
+    let store = support::parse(STORE).unwrap();
     assert_eq!(store.authenticate("tok-forged").unwrap_err(), AuthError::UnknownToken);
 }
 
 #[test]
 fn missing_token_is_rejected() {
-    let store = CredentialStore::parse(STORE).unwrap();
+    let store = support::parse(STORE).unwrap();
     assert_eq!(store.authenticate("").unwrap_err(), AuthError::MissingToken);
     assert_eq!(store.authenticate("   ").unwrap_err(), AuthError::MissingToken);
 }
@@ -45,25 +47,44 @@ fn duplicate_token_is_a_load_error() {
         { "token": "same", "agent_id": "b", "roles": ["analyst"] }
     ] }"#;
     assert!(matches!(
-        CredentialStore::parse(json),
+        support::parse(json),
         Err(CredentialError::DuplicateToken { position: 2 })
     ));
 }
 
 #[test]
-fn empty_token_is_a_load_error() {
-    let json = r#"{ "credentials": [ { "token": " ", "agent_id": "a", "roles": ["analyst"] } ] }"#;
-    assert!(matches!(
-        CredentialStore::parse(json),
-        Err(CredentialError::EmptyToken { position: 1 })
-    ));
+fn malformed_token_hash_is_a_load_error() {
+    for hash in ["", "not-hex", "abc123", &"g".repeat(64)] {
+        let json = format!(
+            r#"{{ "credentials": [ {{ "token_sha256": "{hash}", "agent_id": "a", "roles": ["analyst"] }} ] }}"#
+        );
+        assert!(
+            matches!(CredentialStore::parse(&json), Err(CredentialError::InvalidTokenHash { position: 1 })),
+            "hash {hash:?} must be refused"
+        );
+    }
+}
+
+#[test]
+fn plaintext_token_field_is_refused() {
+    // The old format stored secrets in clear; it must no longer load.
+    let json = r#"{ "credentials": [ { "token": "tok", "agent_id": "a", "roles": ["analyst"] } ] }"#;
+    assert!(matches!(CredentialStore::parse(json), Err(CredentialError::Json(_))));
+}
+
+#[test]
+fn shipped_credentials_file_holds_no_plaintext_token() {
+    let contents = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/credentials.json")).unwrap();
+    assert!(!contents.contains("tok-"), "credentials.json must only contain hashes");
+    let store = CredentialStore::parse(&contents).unwrap();
+    assert!(store.authenticate("tok-analyst").is_ok());
 }
 
 #[test]
 fn invalid_identity_is_a_load_error() {
     let json = r#"{ "credentials": [ { "token": "t", "agent_id": "", "roles": ["analyst"] } ] }"#;
     assert!(matches!(
-        CredentialStore::parse(json),
+        support::parse(json),
         Err(CredentialError::InvalidIdentity { position: 1, .. })
     ));
 }
@@ -71,13 +92,13 @@ fn invalid_identity_is_a_load_error() {
 #[test]
 fn empty_store_is_a_load_error() {
     let json = r#"{ "credentials": [] }"#;
-    assert!(matches!(CredentialStore::parse(json), Err(CredentialError::NoCredentials)));
+    assert!(matches!(support::parse(json), Err(CredentialError::NoCredentials)));
 }
 
 #[test]
 fn unknown_fields_are_rejected() {
     let json = r#"{ "credentials": [ { "token": "t", "agent_id": "a", "roles": [], "is_admin": true } ] }"#;
-    assert!(matches!(CredentialStore::parse(json), Err(CredentialError::Json(_))));
+    assert!(matches!(support::parse(json), Err(CredentialError::Json(_))));
 }
 
 #[test]
@@ -105,7 +126,7 @@ const DELEGATION: &str = r#"{
 
 #[test]
 fn delegated_token_carries_the_user() {
-    let store = CredentialStore::parse(DELEGATION).unwrap();
+    let store = support::parse(DELEGATION).unwrap();
 
     let identity = store.authenticate("tok-for-alice").unwrap();
 
@@ -115,7 +136,7 @@ fn delegated_token_carries_the_user() {
 
 #[test]
 fn same_agent_has_less_power_when_acting_for_a_weaker_user() {
-    let store = CredentialStore::parse(DELEGATION).unwrap();
+    let store = support::parse(DELEGATION).unwrap();
     let admin = Role::new("administrator").unwrap();
 
     // On its own the agent is an administrator...
@@ -126,7 +147,7 @@ fn same_agent_has_less_power_when_acting_for_a_weaker_user() {
 
 #[test]
 fn undelegated_token_has_no_user() {
-    let store = CredentialStore::parse(DELEGATION).unwrap();
+    let store = support::parse(DELEGATION).unwrap();
     assert!(store.authenticate("tok-own").unwrap().on_behalf_of().is_none());
 }
 
@@ -140,7 +161,7 @@ fn delegation_cannot_exceed_the_user() {
       ]
     }"#;
 
-    match CredentialStore::parse(json) {
+    match support::parse(json) {
         Err(CredentialError::DelegationExceedsUser { position: 1, role }) => {
             assert_eq!(role, "administrator");
         }
@@ -157,7 +178,7 @@ fn delegation_to_an_unknown_user_is_a_load_error() {
       "credentials": [ { "token": "t", "agent_id": "a", "roles": [], "on_behalf_of": "mallory" } ]
     }"#;
     assert!(matches!(
-        CredentialStore::parse(json),
+        support::parse(json),
         Err(CredentialError::UnknownUser { position: 1, .. })
     ));
 }
@@ -169,7 +190,7 @@ fn duplicate_user_is_a_load_error() {
       "credentials": [ { "token": "t", "agent_id": "a", "roles": [] } ]
     }"#;
     assert!(matches!(
-        CredentialStore::parse(json),
+        support::parse(json),
         Err(CredentialError::DuplicateUser { position: 2 })
     ));
 }
@@ -199,7 +220,7 @@ const TASK: &str = r#"{
 
 #[test]
 fn task_credential_carries_task_scope_and_deadline() {
-    let store = CredentialStore::parse(TASK).unwrap();
+    let store = support::parse(TASK).unwrap();
     let identity = store.authenticate("tok-task").unwrap();
 
     assert_eq!(identity.task(), Some("triage-42"));
@@ -211,7 +232,7 @@ fn task_credential_carries_task_scope_and_deadline() {
 
 #[test]
 fn credential_is_valid_before_its_deadline_and_refused_after() {
-    let store = CredentialStore::parse(TASK).unwrap();
+    let store = support::parse(TASK).unwrap();
     let now = SystemTime::now();
 
     assert!(store.authenticate_at("tok-task", now + Duration::from_secs(30)).is_ok());
@@ -225,7 +246,7 @@ fn credential_is_valid_before_its_deadline_and_refused_after() {
 
 #[test]
 fn unscoped_credential_never_expires_and_is_not_restricted() {
-    let store = CredentialStore::parse(STORE).unwrap();
+    let store = support::parse(STORE).unwrap();
     let far_future = SystemTime::now() + Duration::from_secs(10 * 365 * 24 * 3600);
 
     let identity = store.authenticate_at("tok-analyst", far_future).unwrap();
@@ -237,7 +258,7 @@ fn unscoped_credential_never_expires_and_is_not_restricted() {
 fn zero_ttl_is_a_load_error() {
     let json = r#"{ "credentials": [ { "token": "t", "agent_id": "a", "roles": [], "ttl_seconds": 0 } ] }"#;
     assert!(matches!(
-        CredentialStore::parse(json),
+        support::parse(json),
         Err(CredentialError::InvalidTtl { position: 1 })
     ));
 }
@@ -246,7 +267,7 @@ fn zero_ttl_is_a_load_error() {
 fn absurd_ttl_is_a_load_error_not_a_panic() {
     let json = r#"{ "credentials": [ { "token": "t", "agent_id": "a", "roles": [], "ttl_seconds": 18446744073709551615 } ] }"#;
     assert!(matches!(
-        CredentialStore::parse(json),
+        support::parse(json),
         Err(CredentialError::InvalidTtl { position: 1 })
     ));
 }
@@ -258,7 +279,7 @@ fn malformed_scope_entries_are_load_errors() {
             r#"{{ "credentials": [ {{ "token": "t", "agent_id": "a", "roles": [], "scope": {scope} }} ] }}"#
         );
         assert!(
-            matches!(CredentialStore::parse(&json), Err(CredentialError::InvalidScope { position: 1, .. })),
+            matches!(support::parse(&json), Err(CredentialError::InvalidScope { position: 1, .. })),
             "scope {scope} should be rejected"
         );
     }
@@ -268,7 +289,7 @@ fn malformed_scope_entries_are_load_errors() {
 fn blank_task_is_a_load_error() {
     let json = r#"{ "credentials": [ { "token": "t", "agent_id": "a", "roles": [], "task": "  " } ] }"#;
     assert!(matches!(
-        CredentialStore::parse(json),
+        support::parse(json),
         Err(CredentialError::EmptyTask { position: 1 })
     ));
 }

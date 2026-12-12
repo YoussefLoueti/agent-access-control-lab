@@ -95,6 +95,10 @@ Tinted fills use the same hue at low alpha: background `0.08`, border `0.35`
 | Secret input (token) | `type=password`, explicit "voir/masquer" button, `autocomplete=off` |
 | Danger button (revoke) | Transparent, `--bad` text, `--bad` border at 50%; hover fills `--bad` at 10%. Reserved for irreversible actions |
 | Revocation list | Same rows as the audit feed; status always `--bad` "révoqué" |
+| Ghost button (secondary) | Transparent, `--hair2` border, `--ink2` text; hover `--s2` fill. For non-destructive secondary actions (rotation, reload, "use this token") |
+| Button pair | 2-column grid, 8px gap: primary action left, ghost right (Émettre / Rotation) |
+| Issued-token block | `--s1` panel, hairline, 8px radius; key/value list; the token is shown truncated (12 chars + "…"), never in full, never stored by the page |
+| Broker list / policy history | Same rows as the audit feed; status `--ok` (parent credential id, or first 8 chars of the file SHA-256) |
 | Switch | 32×18 track, `--hair2` off, `--primary` on |
 | Badge (decision) | Pill with a leading dot in `currentColor`; tinted by semantic colour |
 | Metric grid | 3 columns separated by 1px hairline gaps; value coloured by semantic |

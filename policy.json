@@ -4,7 +4,7 @@
     "policy_id": "enterprise-agent-access",
     "name": "Enterprise Agent Access Policy",
     "description": "Controls AI agent access to enterprise tools",
-    "revision": 2
+    "revision": 3
   },
   "default_effect": "deny",
   "rules": [
@@ -34,6 +34,13 @@
       "role": "administrator",
       "tool": "credentials",
       "operation": "revoke",
+      "effect": "allow"
+    },
+    {
+      "id": "rule-005",
+      "role": "administrator",
+      "tool": "policy",
+      "operation": "reload",
       "effect": "allow"
     }
   ]
