@@ -95,6 +95,8 @@
   .roles{display:flex;gap:5px;flex-wrap:wrap;margin-top:10px}
   .role{font-family:var(--mono);font-size:11.5px;padding:2px 8px;border-radius:999px;background:var(--s2);border:1px solid var(--hair);color:var(--ink2)}
   .note{font-size:12px;color:var(--ink3);margin-top:10px;line-height:1.5}
+  .ttl{font-family:var(--mono);font-variant-numeric:tabular-nums}
+  .ttl.low{color:var(--warn)} .ttl.over{color:var(--bad)}
 
   /* metrics */
   .grid3{display:grid;grid-template-columns:repeat(3,1fr);gap:1px;background:var(--hair);border:1px solid var(--hair);border-radius:var(--r-md);overflow:hidden}
@@ -186,6 +188,8 @@
       <button data-a="admin"><i style="background:var(--primary-h)"></i>Admin</button>
       <button data-a="alice" title="L'agent admin agit pour Alice (analyste)"><i style="background:var(--warn)"></i>Admin ↦ Alice</button>
       <button data-a="bob" title="L'agent admin agit pour Bob (administrateur)"><i style="background:var(--warn)"></i>Admin ↦ Bob</button>
+      <button data-a="triage" title="Tâche triage-incident-42 : lecture seule, 1 h"><i style="background:var(--primary)"></i>Tâche Bob · 1 h</button>
+      <button data-a="quick" title="Tâche quick-lookup : lecture seule, 2 min"><i style="background:var(--primary)"></i>Tâche · 2 min</button>
       <button data-a="forged"><i style="background:var(--bad)"></i>Jeton forgé</button>
       <button data-a="none"><i style="background:var(--ink4)"></i>Sans jeton</button>
     </div>
@@ -236,6 +240,7 @@
       <div><div class="who" id="who">Aucune requête</div><div class="sub" id="whoSub">en attente</div></div>
     </div>
     <div class="roles" id="roles"></div>
+    <dl class="kv" id="grant" style="display:none"></dl>
     <div class="note" id="identNote">Les rôles viennent du magasin de credentials, jamais de la requête.</div>
   </section>
 
@@ -543,6 +548,8 @@ const AGENTS = {
   admin:  { token:'tok-admin' },
   alice:  { token:'tok-admin-for-alice' },
   bob:    { token:'tok-admin-for-bob' },
+  triage: { token:'tok-bob-triage' },
+  quick:  { token:'tok-bob-quick' },
   forged: { token:'tok-forged-123' },
   none:   { token:'' },
 };
@@ -590,6 +597,7 @@ async function send(){
 function showIdentity(d){
   const av = $('av'), roles = $('roles');
   setPrincipal(d.authenticated ? d.on_behalf_of : null);
+  showGrant(d);
   if (d.authenticated){
     av.className = 'avatar ok'; av.textContent = (d.agent_id || '?').slice(0, 1).toUpperCase();
     $('who').textContent = d.agent_id;
@@ -601,11 +609,39 @@ function showIdentity(d){
   } else {
     av.className = 'avatar bad'; av.textContent = '!';
     $('who').textContent = 'Non authentifié';
-    $('whoSub').textContent = d.denial_reason === 'missing_token' ? 'aucun jeton présenté' : 'jeton inconnu';
+    $('whoSub').textContent = { missing_token:'aucun jeton présenté', expired_token:'jeton expiré', unknown_token:'jeton inconnu' }[d.denial_reason] || 'refusé';
     roles.innerHTML = '';
     $('identNote').textContent = "Aucune identité : la requête est refusée avant même d'atteindre la politique.";
   }
 }
+// Task binding: task label, scope and a live countdown to expiry.
+let deadline = null;
+function showGrant(d){
+  const g = $('grant');
+  deadline = d.authenticated && d.expires_at ? d.expires_at * 1000 : null;
+  if (!d.authenticated || (!d.task && !d.scope && !d.expires_at)){ g.style.display = 'none'; return; }
+  g.style.display = '';
+  g.innerHTML =
+    (d.task ? `<dt>tâche</dt><dd class="mono">${esc(d.task)}</dd>` : '') +
+    (d.scope ? `<dt>périmètre</dt><dd class="mono">${d.scope.map(esc).join(', ')}</dd>` : '') +
+    (deadline ? `<dt>expire</dt><dd><span class="ttl" id="ttl"></span></dd>` : '');
+  tickTtl();
+}
+function tickTtl(){
+  const el = $('ttl');
+  if (!el || !deadline) return;
+  const left = Math.round((deadline - Date.now()) / 1000);
+  if (left <= 0){ el.textContent = 'expiré — le jeton est maintenant refusé'; el.className = 'ttl over'; return; }
+  const m = Math.floor(left / 60), sec = String(left % 60).padStart(2, '0');
+  el.textContent = `dans ${m}:${sec}`; el.className = 'ttl' + (left < 60 ? ' low' : '');
+}
+setInterval(tickTtl, 1000);
+
+const REASON = {
+  out_of_scope:'hors du périmètre de la tâche', expired_token:'jeton expiré', unknown_token:'jeton inconnu',
+  missing_token:'aucun jeton', explicit_deny:'règle Deny', no_matching_rule:'aucune règle (default-deny)',
+  unknown_tool:'outil non enregistré', unknown_operation:'opération non enregistrée',
+};
 function showDecision(d){
   const label = { allow:'Allow', deny:'Deny', require_approval:'Approbation requise', unauthenticated:'Non authentifié', error:'Erreur' }[d.effect] || d.effect;
   $('dec').className = '';
@@ -614,7 +650,7 @@ function showDecision(d){
     `<dl class="kv">` +
       `<dt>raison</dt><dd>${esc(d.error || d.reason)}</dd>` +
       `<dt>règle</dt><dd class="mono">${esc(d.matched_rule_id || '—')}</dd>` +
-      (d.denial_reason ? `<dt>motif</dt><dd class="mono">${esc(d.denial_reason)}</dd>` : '') +
+      (d.denial_reason ? `<dt>motif</dt><dd class="mono">${esc(d.denial_reason)}${REASON[d.denial_reason] ? ` <span style="color:var(--ink3);font-family:var(--sans)">· ${REASON[d.denial_reason]}</span>` : ''}</dd>` : '') +
       `<dt>exécuté</dt><dd>${d.executed ? 'oui' : 'non'}</dd>` +
     `</dl>` +
     (d.output ? `<pre>${esc(JSON.stringify(d.output, null, 2))}</pre>` : '');

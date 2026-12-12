@@ -2,6 +2,7 @@ use std::collections::HashMap;
 use std::fs;
 use std::io;
 use std::path::Path;
+use std::time::{Duration, SystemTime};
 
 use serde::Deserialize;
 
@@ -30,8 +31,12 @@ impl CredentialStore {
     }
 
     /// Parses and validates a credential store from JSON text.
+    ///
+    /// Time-limited credentials (`ttl_seconds`) are issued now: they expire
+    /// `ttl_seconds` after the store is loaded.
     pub fn parse(contents: &str) -> Result<Self, CredentialError> {
         let config: CredentialFileConfig = serde_json::from_str(contents)?;
+        let issued_at = SystemTime::now();
 
         let users = parse_users(config.users)?;
         let mut by_token = HashMap::new();
@@ -72,6 +77,28 @@ impl CredentialStore {
                 identity = delegate(identity, &user_id, &users, position)?;
             }
 
+            if let Some(task) = entry.task {
+                let task = task.trim().to_owned();
+                if task.is_empty() {
+                    return Err(CredentialError::EmptyTask { position });
+                }
+                identity = identity.for_task(task);
+            }
+
+            if let Some(scope) = entry.scope {
+                identity = identity.with_scope(parse_scope(scope, position)?);
+            }
+
+            if let Some(ttl) = entry.ttl_seconds {
+                // Zero would issue an already-expired credential; an absurd
+                // value would overflow the clock. Both are config errors.
+                let deadline = issued_at
+                    .checked_add(Duration::from_secs(ttl))
+                    .filter(|_| ttl > 0)
+                    .ok_or(CredentialError::InvalidTtl { position })?;
+                identity = identity.expiring_at(deadline);
+            }
+
             by_token.insert(token, identity);
         }
 
@@ -88,16 +115,27 @@ impl CredentialStore {
     /// failed authentication. Neither yields an identity — the caller must
     /// refuse the request.
     pub fn authenticate(&self, token: &str) -> Result<AgentIdentity, AuthError> {
+        self.authenticate_at(token, SystemTime::now())
+    }
+
+    /// Same as `authenticate`, with an explicit clock (used by tests).
+    ///
+    /// An expired credential is refused exactly like an unknown one: no
+    /// identity is returned, so nothing downstream can use it.
+    pub fn authenticate_at(&self, token: &str, now: SystemTime) -> Result<AgentIdentity, AuthError> {
         let token = token.trim();
 
         if token.is_empty() {
             return Err(AuthError::MissingToken);
         }
 
-        self.by_token
-            .get(token)
-            .cloned()
-            .ok_or(AuthError::UnknownToken)
+        let identity = self.by_token.get(token).ok_or(AuthError::UnknownToken)?;
+
+        if identity.is_expired_at(now) {
+            return Err(AuthError::ExpiredToken);
+        }
+
+        Ok(identity.clone())
     }
 
     /// Returns the number of credentials in the store.
@@ -167,6 +205,31 @@ fn delegate(
     Ok(identity.acting_for(user.id().clone()))
 }
 
+/// Validates a scope: a non-empty list of `tool.operation` entries.
+fn parse_scope(entries: Vec<String>, position: usize) -> Result<Vec<String>, CredentialError> {
+    if entries.is_empty() {
+        return Err(CredentialError::InvalidScope {
+            position,
+            entry: String::new(),
+        });
+    }
+
+    entries
+        .into_iter()
+        .map(|entry| {
+            let entry = entry.trim().to_owned();
+            match entry.split_once('.') {
+                Some((tool, operation))
+                    if !tool.is_empty() && !operation.is_empty() && !operation.contains('.') =>
+                {
+                    Ok(entry)
+                }
+                _ => Err(CredentialError::InvalidScope { position, entry }),
+            }
+        })
+        .collect()
+}
+
 /// Errors produced while loading a credential store.
 #[derive(Debug)]
 pub enum CredentialError {
@@ -181,6 +244,11 @@ pub enum CredentialError {
     UnknownUser { position: usize, user_id: String },
     /// A delegated agent would hold a role its user does not have.
     DelegationExceedsUser { position: usize, role: String },
+    /// `ttl_seconds` must be greater than zero.
+    InvalidTtl { position: usize },
+    /// A scope must be a non-empty list of `tool.operation` entries.
+    InvalidScope { position: usize, entry: String },
+    EmptyTask { position: usize },
     NoCredentials,
 }
 
@@ -203,6 +271,8 @@ pub enum AuthError {
     MissingToken,
     /// The token does not match any known credential.
     UnknownToken,
+    /// The token was valid but its lifetime is over.
+    ExpiredToken,
 }
 
 #[derive(Deserialize)]
@@ -230,4 +300,13 @@ struct CredentialConfig {
     /// on its own behalf (service agent).
     #[serde(default)]
     on_behalf_of: Option<String>,
+    /// Task this credential was issued for (audit label).
+    #[serde(default)]
+    task: Option<String>,
+    /// Only these `tool.operation` pairs may be requested with it.
+    #[serde(default)]
+    scope: Option<Vec<String>>,
+    /// Lifetime, counted from when the store is loaded.
+    #[serde(default)]
+    ttl_seconds: Option<u64>,
 }

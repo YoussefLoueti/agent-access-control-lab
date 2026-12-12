@@ -33,6 +33,8 @@ pub enum DenialReason {
     UnknownOperation,
     NoMatchingRule,
     ExplicitDeny,
+    /// The credential is bound to a task whose scope excludes this operation.
+    OutOfScope,
 }
 
 /// The result returned by the authorization engine.

@@ -88,7 +88,7 @@
   <div class="stage"><div class="n">0 · Auth</div><div class="t">Qui es-tu&nbsp;?</div><div class="d">Le jeton est vérifié. Identité et rôles viennent du magasin de credentials. Invalide → refus tracé.</div></div>
   <div class="stage"><div class="n">1 · Request</div><div class="t">Demande</div><div class="d">Identité <em>authentifiée</em> + outil + opération + arguments.</div></div>
   <div class="stage"><div class="n">2 · Registry</div><div class="t">Validation</div><div class="d">Outil/opération inconnus → <span class="pill deny">Deny</span>, jamais exécuté.</div></div>
-  <div class="stage"><div class="n">3 · Policy</div><div class="t">Décision</div><div class="d">Évaluation déterministe → <span class="pill allow">Allow</span> / <span class="pill deny">Deny</span> / <span class="pill appr">Approval</span>.</div></div>
+  <div class="stage"><div class="n">3 · Policy</div><div class="t">Décision</div><div class="d">D'abord le <em>périmètre de tâche</em> du jeton (hors périmètre → <span class="pill deny">Deny</span>), puis évaluation déterministe → <span class="pill allow">Allow</span> / <span class="pill deny">Deny</span> / <span class="pill appr">Approval</span>.</div></div>
   <div class="stage"><div class="n">4 · Audit</div><div class="t">Journal</div><div class="d">La décision est écrite <em>avant</em> toute exécution (fail-closed).</div></div>
   <div class="stage"><div class="n">5 · Approval</div><div class="t">Humain</div><div class="d">Seulement si <span class="pill appr">RequireApproval</span> : approuvé ou rejeté.</div></div>
   <div class="stage"><div class="n">6 · Execution</div><div class="t">Exécution</div><div class="d">Seulement si autorisé. Le résultat (succès/échec) est audité.</div></div>
@@ -228,6 +228,7 @@
   <p class="muted" style="margin:12px 0 6px">Ce qu'elle fait, dans l'ordre :</p>
   <ol style="margin:0;padding-left:20px">
     <li>Valide l'outil/opération dans le registre → inconnu = <span class="pill deny">Deny</span> audité, retour immédiat.</li>
+    <li><strong>v0.5 :</strong> vérifie le <em>périmètre de tâche</em> du jeton (<code>identity.permits(outil, opération)</code>) → hors périmètre = <span class="pill deny">Deny</span> <code>out_of_scope</code> audité, retour immédiat, même si les rôles l'autorisent.</li>
     <li>Appelle <code>PolicyEngine::evaluate</code> pour obtenir la décision.</li>
     <li>Écrit la décision dans l'audit <strong>avant</strong> toute exécution. Si l'écriture échoue → <code>GatewayError::Audit</code>, on n'exécute pas (fail-closed).</li>
     <li>Selon l'effet : <span class="pill deny">Deny</span> → bloqué ; <span class="pill allow">Allow</span> → exécuté ; <span class="pill appr">RequireApproval</span> → on appelle la closure, exécuté seulement si « Approved ».</li>
@@ -305,6 +306,8 @@ Choisis un agent (<span class="pill allow">Analyste</span>, <span class="pill ap
   <tr><td><code>tok-admin</code></td><td>soc-admin-agent</td><td>administrator</td><td>—</td></tr>
   <tr><td><code>tok-admin-for-alice</code></td><td>soc-admin-agent</td><td>analyst</td><td>alice (analyst)</td></tr>
   <tr><td><code>tok-admin-for-bob</code></td><td>soc-admin-agent</td><td>administrator</td><td>bob (administrator, analyst)</td></tr>
+  <tr><td><code>tok-bob-triage</code></td><td>soc-admin-agent</td><td>administrator, analyst</td><td>bob — tâche <code>triage-incident-42</code>, périmètre <code>database.read</code>, <strong>1 h</strong></td></tr>
+  <tr><td><code>tok-bob-quick</code></td><td>soc-admin-agent</td><td>analyst</td><td>bob — tâche <code>quick-lookup</code>, périmètre <code>database.read</code>, <strong>2 min</strong></td></tr>
 </table>
 <p class="muted">L'apparence de la console (couleurs, typographie, composants, scène 3D) suit
 <code>docs/DESIGN.md</code> : toute nouvelle interface doit en reprendre les valeurs.</p>
@@ -344,7 +347,7 @@ la raison et la règle — l'outil n'est jamais appelé. Un jeton absent ou inco
 <div class="note">
   <strong>Honnêteté sur les limites :</strong> les jetons sont en clair dans un fichier local (pas encore de hachage ni de rotation),
   l'approbation humaine est un prototype, l'audit est un fichier JSONL local (pas un stockage central inviolable),
-  et le déploiement est mono-nœud. Permissions expirables, révocation et credential broker restent à faire (v0.5).
+  et le déploiement est mono-nœud. Révocation, credential broker et versioning de la politique restent à faire (v0.5).
 </div>
 
 <h2>8. v0.5 — L'identité authentifiée (le concept)</h2>
@@ -453,16 +456,63 @@ la raison et la règle — l'outil n'est jamais appelé. Un jeton absent ou inco
 <p class="muted">Dans la console : choisis <em>Admin ↦ Alice</em> puis <em>supprimer alerts</em>. Le nœud « Humain » s'allume en orange,
 la carte Identité affiche « pour le compte de alice », et la suppression est refusée.</p>
 
+<h2>10. v0.5 — Permissions expirables et liées à une tâche (le concept)</h2>
+<p>
+  <strong>Le problème qu'on corrige.</strong> Jusqu'ici, un jeton délégué valait <em>pour toujours</em> et pour
+  <em>tout</em> ce que ses rôles permettent. Or Bob ne demande pas à l'agent « fais tout ce que je peux faire,
+  indéfiniment » : il dit « trie l'incident 42 pendant l'heure qui vient ». Un jeton trop large et sans fin, c'est
+  une arme qui traîne : s'il fuit (logs, mémoire de l'agent, prompt injection), l'attaquant hérite de tout, longtemps.
+</p>
+
+<p><strong>La règle maintenant.</strong> Un jeton peut être <em>lié à une tâche</em>, avec trois attributs&nbsp;:</p>
+<table>
+  <tr><th>Attribut</th><th>Ce qu'il fait</th><th>Où c'est vérifié</th></tr>
+  <tr><td><code>task</code></td><td>Nomme la tâche (ex. <code>triage-incident-42</code>). Enregistré dans chaque décision auditée.</td><td>audit</td></tr>
+  <tr><td><code>scope</code></td><td>La <strong>seule</strong> liste d'opérations autorisées avec ce jeton (ex. <code>["database.read"]</code>).
+      Hors liste → <span class="pill deny">Deny</span> <code>out_of_scope</code>, <em>même si les rôles le permettent</em>.</td><td>gateway (étape 1b, avant la politique)</td></tr>
+  <tr><td><code>ttl_seconds</code></td><td>Durée de vie. Passé ce délai, le jeton est refusé comme un jeton inconnu (<code>expired_token</code>), et le refus est audité.</td><td>authentification (étape 0)</td></tr>
+</table>
+
+<div class="pipe">
+  <div class="stage"><div class="n">tok-admin-for-bob</div><div class="t">Délégation simple</div><div class="d">Suppression → <span class="pill appr">Approval</span> (Bob est admin).</div></div>
+  <div class="stage"><div class="n">tok-bob-triage</div><div class="t">Même agent, même Bob, tâche « triage »</div><div class="d">Lecture → <span class="pill allow">Allow</span>. Suppression → <span class="pill deny">Deny</span> <code>out_of_scope</code> : la tâche ne la prévoit pas.</div></div>
+  <div class="stage"><div class="n">tok-bob-quick (2 min)</div><div class="t">Tâche courte</div><div class="d">Valide 2 minutes après le démarrage du serveur, puis <span class="pill deny">refusé</span> <code>expired_token</code>.</div></div>
+</div>
+
 <div class="note">
-  <strong>Ce qui reste dans v0.5 :</strong> permissions <em>expirables</em> et liées à une tâche (une délégation qui dure 30 min),
-  <em>révocation</em> d'un jeton ou d'une délégation, et un vrai <em>credential broker</em> (jetons hachés, rotation,
-  secrets jamais exposés à l'agent) + versioning de la politique.
+  <strong>À retenir :</strong> les droits effectifs d'un agent = <em>ce que ses rôles permettent</em> ∩ <em>ce que son humain possède</em>
+  ∩ <em>ce que la tâche prévoit</em> ∩ <em>tant que le jeton n'a pas expiré</em>. Le périmètre et l'échéance ne font que
+  <strong>restreindre</strong> : un périmètre ne donne jamais un droit que la politique refuse (testé).
+</div>
+
+<table>
+  <tr><th>Choix de conception</th><th>Pourquoi</th></tr>
+  <tr><td>Expiration vérifiée à <strong>l'authentification</strong></td><td>Un jeton expiré n'a plus d'identité : rien en aval ne peut l'utiliser, et la tentative est tracée comme les autres échecs d'auth (signal SOC : un agent qui réutilise un vieux jeton).</td></tr>
+  <tr><td>Périmètre vérifié dans la <strong>gateway</strong>, avant la politique</td><td>C'est une décision d'autorisation : elle doit produire un vrai <code>Deny</code> audité (<code>out_of_scope</code>), et les rôles ne doivent jamais pouvoir l'élargir.</td></tr>
+  <tr><td>Validation stricte au chargement</td><td><code>ttl_seconds</code> à 0 ou démesuré, périmètre vide ou mal formé (<code>database</code>, <code>a.b.c</code>), tâche vide → le serveur refuse de démarrer. Un <code>ttl</code> énorme ne fait <em>pas</em> planter le serveur (dépassement d'horloge géré, testé).</td></tr>
+  <tr><td>Horloge injectable</td><td><code>authenticate_at(jeton, maintenant)</code> permet de tester « avant / après l'échéance » sans attendre.</td></tr>
+</table>
+
+<div class="note">
+  <strong>Limite assumée (prototype) :</strong> la durée de vie démarre au <em>chargement</em> de <code>credentials.json</code>
+  (le serveur « émet » les jetons à son démarrage). Redémarrer le serveur ré-émet donc le jeton de 2 minutes.
+  Un vrai <em>credential broker</em> (tâche suivante) émettra chaque jeton à la demande, avec une échéance absolue.
+</div>
+
+<p class="muted">Dans la console : choisis <em>Tâche Bob · 1 h</em> → la carte Identité montre la tâche, le périmètre et un
+compte à rebours. <em>lire alerts</em> passe ; <em>supprimer alerts</em> est bloqué à l'étape Policy avec le motif
+« hors du périmètre de la tâche ». <em>Tâche · 2 min</em> : attends que le compteur passe à « expiré » puis renvoie → refus à l'étape Auth.</p>
+
+<div class="note">
+  <strong>Ce qui reste dans v0.5 :</strong> <em>révocation</em> d'un jeton ou d'une délégation sans redémarrer,
+  un vrai <em>credential broker</em> (jetons hachés, émission à la demande, rotation, secrets jamais exposés à l'agent)
+  et le <em>versioning</em> contrôlé de la politique.
 </div>
 
 <footer>
   Agent Access Control Lab — branche <code>master</code>. Prototype de recherche sécurité (OWASP ASI).
-  État : v0.1→v0.4 complètes ; v0.5 en cours — identité authentifiée ✅, modèle humain + délégation ✅.
-  Reste en v0.5 : permissions expirables, révocation, credential broker, versioning de la politique.
+  État : v0.1→v0.4 complètes ; v0.5 en cours — identité authentifiée ✅, modèle humain + délégation ✅, permissions expirables et liées à une tâche ✅.
+  Reste en v0.5 : révocation, credential broker, versioning de la politique.
 </footer>
 
 </div>

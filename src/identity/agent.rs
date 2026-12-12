@@ -1,4 +1,5 @@
 use std::collections::HashSet;
+use std::time::SystemTime;
 
 use super::UserId;
 
@@ -44,11 +45,18 @@ impl AgentId {
 ///
 /// `on_behalf_of` is set when the agent acts for a human user (delegation).
 /// The credential store guarantees the agent's roles never exceed that user's.
+///
+/// A credential can also be bound to a task: a `task` label, a `scope` (the
+/// only `tool.operation` pairs it may be used for) and an `expires_at`
+/// deadline. `None` means "not restricted" for each of them.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AgentIdentity {
     id: AgentId,
     roles: Vec<Role>,
     on_behalf_of: Option<UserId>,
+    task: Option<String>,
+    scope: Option<Vec<String>>,
+    expires_at: Option<SystemTime>,
 }
 
 impl AgentIdentity {
@@ -65,7 +73,56 @@ impl AgentIdentity {
             id,
             roles,
             on_behalf_of: None,
+            task: None,
+            scope: None,
+            expires_at: None,
         })
+    }
+
+    /// Labels the task this identity was issued for (audit traceability).
+    pub fn for_task(mut self, task: impl Into<String>) -> Self {
+        self.task = Some(task.into());
+        self
+    }
+
+    /// Restricts this identity to the given `tool.operation` pairs.
+    pub fn with_scope(mut self, scope: Vec<String>) -> Self {
+        self.scope = Some(scope);
+        self
+    }
+
+    /// Sets the instant after which this identity is no longer valid.
+    pub fn expiring_at(mut self, deadline: SystemTime) -> Self {
+        self.expires_at = Some(deadline);
+        self
+    }
+
+    pub fn task(&self) -> Option<&str> {
+        self.task.as_deref()
+    }
+
+    pub fn scope(&self) -> Option<&[String]> {
+        self.scope.as_deref()
+    }
+
+    pub fn expires_at(&self) -> Option<SystemTime> {
+        self.expires_at
+    }
+
+    /// Whether this identity has expired at `now` (the deadline itself counts as expired).
+    pub fn is_expired_at(&self, now: SystemTime) -> bool {
+        self.expires_at.is_some_and(|deadline| now >= deadline)
+    }
+
+    /// Whether the scope allows `tool.operation`. An unscoped identity is
+    /// not restricted here — the policy still decides.
+    pub fn permits(&self, tool: &str, operation: &str) -> bool {
+        match &self.scope {
+            None => true,
+            Some(scope) => scope
+                .iter()
+                .any(|entry| entry.split_once('.') == Some((tool, operation))),
+        }
     }
 
     /// Marks this identity as acting on behalf of a human user.

@@ -34,7 +34,11 @@ impl AuditLogger {
                     .map(|role| role.as_str())
                     .collect::<Vec<_>>(),
                 // The human user the agent acted for (null = acting on its own).
-                "on_behalf_of": record.identity().on_behalf_of().map(|user| user.as_str())
+                "on_behalf_of": record.identity().on_behalf_of().map(|user| user.as_str()),
+                // Task binding of the credential (null = not task-bound).
+                "task": record.identity().task(),
+                "scope": record.identity().scope(),
+                "expires_at": record.identity().expires_at().and_then(unix_seconds)
             },
             "tool": record.tool().as_str(),
             "operation": record.operation().as_str(),
@@ -57,6 +61,7 @@ impl AuditLogger {
                         DenialReason::UnknownOperation => "unknown_operation",
                         DenialReason::NoMatchingRule => "no_matching_rule",
                         DenialReason::ExplicitDeny => "explicit_deny",
+                        DenialReason::OutOfScope => "out_of_scope",
                     })
             }
         });
@@ -137,6 +142,11 @@ impl AuditLogger {
 
         Ok(())
     }
+}
+
+/// Seconds since the Unix epoch, or `None` for a pre-epoch instant.
+fn unix_seconds(instant: SystemTime) -> Option<u64> {
+    instant.duration_since(UNIX_EPOCH).ok().map(|elapsed| elapsed.as_secs())
 }
 
 /// Converts a timestamp into a `{ unix_seconds, subsec_nanos }` JSON object.

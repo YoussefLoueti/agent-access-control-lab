@@ -183,3 +183,103 @@ fn shipped_file_delegates_with_least_privilege() {
     assert_eq!(for_alice.on_behalf_of().map(|user| user.as_str()), Some("alice"));
     assert!(!for_alice.has_role(&Role::new("administrator").unwrap()));
 }
+
+// ---------------------------------------------------------------------------
+// Task-scoped and expiring credentials
+// ---------------------------------------------------------------------------
+
+use std::time::{Duration, SystemTime};
+
+const TASK: &str = r#"{
+  "credentials": [
+    { "token": "tok-task", "agent_id": "a", "roles": ["analyst"],
+      "task": "triage-42", "scope": ["database.read"], "ttl_seconds": 60 }
+  ]
+}"#;
+
+#[test]
+fn task_credential_carries_task_scope_and_deadline() {
+    let store = CredentialStore::parse(TASK).unwrap();
+    let identity = store.authenticate("tok-task").unwrap();
+
+    assert_eq!(identity.task(), Some("triage-42"));
+    assert_eq!(identity.scope(), Some(&["database.read".to_owned()][..]));
+    assert!(identity.permits("database", "read"));
+    assert!(!identity.permits("database", "delete"));
+    assert!(identity.expires_at().is_some());
+}
+
+#[test]
+fn credential_is_valid_before_its_deadline_and_refused_after() {
+    let store = CredentialStore::parse(TASK).unwrap();
+    let now = SystemTime::now();
+
+    assert!(store.authenticate_at("tok-task", now + Duration::from_secs(30)).is_ok());
+    assert_eq!(
+        store
+            .authenticate_at("tok-task", now + Duration::from_secs(61))
+            .unwrap_err(),
+        AuthError::ExpiredToken
+    );
+}
+
+#[test]
+fn unscoped_credential_never_expires_and_is_not_restricted() {
+    let store = CredentialStore::parse(STORE).unwrap();
+    let far_future = SystemTime::now() + Duration::from_secs(10 * 365 * 24 * 3600);
+
+    let identity = store.authenticate_at("tok-analyst", far_future).unwrap();
+    assert!(identity.permits("anything", "goes"));
+    assert!(identity.task().is_none());
+}
+
+#[test]
+fn zero_ttl_is_a_load_error() {
+    let json = r#"{ "credentials": [ { "token": "t", "agent_id": "a", "roles": [], "ttl_seconds": 0 } ] }"#;
+    assert!(matches!(
+        CredentialStore::parse(json),
+        Err(CredentialError::InvalidTtl { position: 1 })
+    ));
+}
+
+#[test]
+fn absurd_ttl_is_a_load_error_not_a_panic() {
+    let json = r#"{ "credentials": [ { "token": "t", "agent_id": "a", "roles": [], "ttl_seconds": 18446744073709551615 } ] }"#;
+    assert!(matches!(
+        CredentialStore::parse(json),
+        Err(CredentialError::InvalidTtl { position: 1 })
+    ));
+}
+
+#[test]
+fn malformed_scope_entries_are_load_errors() {
+    for scope in [r#"[]"#, r#"["database"]"#, r#"[".read"]"#, r#"["database."]"#, r#"["a.b.c"]"#] {
+        let json = format!(
+            r#"{{ "credentials": [ {{ "token": "t", "agent_id": "a", "roles": [], "scope": {scope} }} ] }}"#
+        );
+        assert!(
+            matches!(CredentialStore::parse(&json), Err(CredentialError::InvalidScope { position: 1, .. })),
+            "scope {scope} should be rejected"
+        );
+    }
+}
+
+#[test]
+fn blank_task_is_a_load_error() {
+    let json = r#"{ "credentials": [ { "token": "t", "agent_id": "a", "roles": [], "task": "  " } ] }"#;
+    assert!(matches!(
+        CredentialStore::parse(json),
+        Err(CredentialError::EmptyTask { position: 1 })
+    ));
+}
+
+#[test]
+fn shipped_task_token_is_read_only_for_bob() {
+    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/credentials.json");
+    let store = CredentialStore::load_file(path).unwrap();
+
+    let triage = store.authenticate("tok-bob-triage").unwrap();
+    assert_eq!(triage.on_behalf_of().map(|user| user.as_str()), Some("bob"));
+    assert!(triage.permits("database", "read"));
+    assert!(!triage.permits("database", "delete"));
+}

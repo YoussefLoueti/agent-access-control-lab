@@ -232,6 +232,7 @@ fn auth_str(error: AuthError) -> &'static str {
     match error {
         AuthError::MissingToken => "missing_token",
         AuthError::UnknownToken => "unknown_token",
+        AuthError::ExpiredToken => "expired_token",
     }
 }
 
@@ -264,6 +265,10 @@ struct AuthorizeResponse {
     roles: Vec<String>,
     /// Human user the agent acts for (delegation), if any.
     on_behalf_of: Option<String>,
+    /// Task the credential is bound to, its scope and its expiry (Unix s).
+    task: Option<String>,
+    scope: Option<Vec<String>>,
+    expires_at: Option<u64>,
 }
 
 impl AuthorizeResponse {
@@ -281,6 +286,9 @@ impl AuthorizeResponse {
             agent_id: None,
             roles: Vec::new(),
             on_behalf_of: None,
+            task: None,
+            scope: None,
+            expires_at: None,
         }
     }
 
@@ -307,6 +315,12 @@ impl AuthorizeResponse {
         self.agent_id = Some(identity.id().as_str().to_owned());
         self.roles = identity.roles().iter().map(|role| role.as_str().to_owned()).collect();
         self.on_behalf_of = identity.on_behalf_of().map(|user| user.as_str().to_owned());
+        self.task = identity.task().map(str::to_owned);
+        self.scope = identity.scope().map(<[String]>::to_vec);
+        self.expires_at = identity
+            .expires_at()
+            .and_then(|deadline| deadline.duration_since(UNIX_EPOCH).ok())
+            .map(|since_epoch| since_epoch.as_secs());
         self
     }
 
@@ -371,6 +385,7 @@ fn denial_str(reason: DenialReason) -> String {
         DenialReason::UnknownOperation => "unknown_operation",
         DenialReason::NoMatchingRule => "no_matching_rule",
         DenialReason::ExplicitDeny => "explicit_deny",
+        DenialReason::OutOfScope => "out_of_scope",
     }
     .to_owned()
 }

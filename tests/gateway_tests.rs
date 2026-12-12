@@ -345,3 +345,101 @@ fn gateway_works_with_any_executor() {
     assert!(matches!(outcome, GatewayOutcome::Executed { .. }));
     let _ = std::fs::remove_file(&log);
 }
+
+// --------------------------------------------------
+// TASK SCOPE
+// --------------------------------------------------
+
+fn scoped_request(roles: &[&str], scope: &[&str], tool: &str, operation: &str) -> ToolRequest {
+    let identity = AgentIdentity::new(
+        AgentId::new("agent-x").unwrap(),
+        roles.iter().map(|role| Role::new(*role).unwrap()).collect(),
+    )
+    .unwrap()
+    .for_task("triage-42")
+    .with_scope(scope.iter().map(|entry| entry.to_string()).collect());
+
+    ToolRequest::new(
+        RequestId::new("req-scope").unwrap(),
+        SystemTime::now(),
+        identity,
+        Tool::new(tool).unwrap(),
+        Operation::new(operation).unwrap(),
+        json!({ "table": "alerts" }),
+    )
+}
+
+#[test]
+fn out_of_scope_is_blocked_and_audited_even_if_roles_allow_it() {
+    let log = temp_log();
+    // The policy would let an administrator delete...
+    let policy = Policy::from_rules(vec![rule("r1", "administrator", "database", "delete", Effect::Allow)])
+        .unwrap();
+
+    // ...but this credential was issued for a read-only task.
+    let outcome = handle_request(
+        &scoped_request(&["administrator"], &["database.read"], "database", "delete"),
+        &registry(),
+        &policy,
+        &AlwaysOkExecutor,
+        &AuditLogger::new(&log),
+        approve_all,
+    )
+    .unwrap();
+
+    match outcome {
+        GatewayOutcome::Blocked { decision } => {
+            assert_eq!(decision.denial_reason(), Some(DenialReason::OutOfScope));
+            assert!(decision.matched_rule_id().is_none());
+        }
+        other => panic!("expected Blocked, got {other:?}"),
+    }
+
+    let audit = std::fs::read_to_string(&log).unwrap();
+    assert!(audit.contains("\"out_of_scope\""));
+    assert!(audit.contains("\"task\":\"triage-42\""));
+    let _ = std::fs::remove_file(&log);
+}
+
+#[test]
+fn in_scope_still_needs_the_policy() {
+    let log = temp_log();
+    // In scope, but no rule allows it: scope narrows, it never grants.
+    let outcome = handle_request(
+        &scoped_request(&["analyst"], &["database.read", "database.delete"], "database", "delete"),
+        &registry(),
+        &Policy::new(),
+        &AlwaysOkExecutor,
+        &AuditLogger::new(&log),
+        approve_all,
+    )
+    .unwrap();
+
+    match outcome {
+        GatewayOutcome::Blocked { decision } => {
+            assert_eq!(decision.denial_reason(), Some(DenialReason::NoMatchingRule));
+        }
+        other => panic!("expected Blocked, got {other:?}"),
+    }
+    let _ = std::fs::remove_file(&log);
+}
+
+#[test]
+fn in_scope_and_allowed_is_executed() {
+    let log = temp_log();
+    let policy =
+        Policy::from_rules(vec![rule("r1", "analyst", "database", "read", Effect::Allow)]).unwrap();
+
+    let outcome = handle_request(
+        &scoped_request(&["analyst"], &["database.read"], "database", "read"),
+        &registry(),
+        &policy,
+        &AlwaysOkExecutor,
+        &AuditLogger::new(&log),
+        approve_all,
+    )
+    .unwrap();
+
+    assert!(matches!(outcome, GatewayOutcome::Executed { .. }));
+    let _ = std::fs::remove_file(&log);
+}

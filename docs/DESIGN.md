@@ -97,6 +97,7 @@ Tinted fills use the same hue at low alpha: background `0.08`, border `0.35`
 | Badge (decision) | Pill with a leading dot in `currentColor`; tinted by semantic colour |
 | Metric grid | 3 columns separated by 1px hairline gaps; value coloured by semantic |
 | Distribution bar | 4px, segments allow / approval / deny / auth-refused |
+| Countdown (token expiry) | mono, tabular numbers; `--ink2` normally, `--warn` under 60 s, `--bad` + "expiré" once past the deadline |
 | Audit row | mono, timestamp `--ink4`, status coloured; new rows flash `--primary` at 18% |
 
 ## 5. 3D scene (Three.js)

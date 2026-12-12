@@ -6,6 +6,8 @@
 //!
 //! Security invariants enforced here:
 //! - Unknown tools or operations are denied and never executed (D-006).
+//! - A task-scoped credential cannot reach an operation outside its scope,
+//!   whatever its roles allow (scope narrows, the policy still decides).
 //! - A denied request never reaches the executor.
 //! - The authorization decision is audited *before* execution. If auditing
 //!   fails, the request is not executed (fail-closed; architecture design
@@ -85,6 +87,23 @@ pub fn handle_request(
         };
 
         let decision = Decision::new(Effect::Deny, reason.to_owned(), None, Some(denial))?;
+        audit(logger, request, &decision)?;
+        return Ok(GatewayOutcome::Blocked { decision });
+    }
+
+    // 1b. Task scope. A credential issued for a task may only be used for the
+    //     operations listed in its scope. Checked before the policy so that
+    //     roles can never widen it; the denial is still recorded.
+    if !request
+        .identity()
+        .permits(request.tool().as_str(), request.operation().as_str())
+    {
+        let decision = Decision::new(
+            Effect::Deny,
+            "The credential is scoped to a task that does not include this operation.".to_owned(),
+            None,
+            Some(DenialReason::OutOfScope),
+        )?;
         audit(logger, request, &decision)?;
         return Ok(GatewayOutcome::Blocked { decision });
     }
