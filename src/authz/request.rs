@@ -60,7 +60,47 @@ impl RequestId {
     }
 }
 
-/// Represents a request made by an agent to use a tool.
+/// Represents untrusted input received from an agent.
+///
+/// It contains only the operation the agent wants to perform.
+/// Trusted identity and request metadata are added by the Gateway.
+#[derive(Debug, Clone, PartialEq)]
+pub struct IncomingToolRequest {
+    tool: Tool,
+    operation: Operation,
+    arguments: Value,
+}
+
+impl IncomingToolRequest {
+    pub fn new(tool: Tool, operation: Operation, arguments: Value) -> Self {
+        Self {
+            tool,
+            operation,
+            arguments,
+        }
+    }
+
+    pub fn tool(&self) -> &Tool {
+        &self.tool
+    }
+
+    pub fn operation(&self) -> &Operation {
+        &self.operation
+    }
+
+    pub fn arguments(&self) -> &Value {
+        &self.arguments
+    }
+}
+
+/// Represents an enriched request created by the Gateway.
+///
+/// Unlike `IncomingToolRequest`, this structure contains trusted
+/// request metadata, including the identity assigned by the
+/// trusted application and the request ID and timestamp.
+///
+/// It is used internally by the authorization, audit, approval,
+/// and execution components.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ToolRequest {
     request_id: RequestId,

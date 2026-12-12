@@ -3,4 +3,4 @@ mod request;
 
 pub use decision::{Decision, DecisionError, DenialReason, Effect, RuleId};
 
-pub use request::{Operation, RequestError, RequestId, Tool, ToolRequest};
+pub use request::{IncomingToolRequest, Operation, RequestError, RequestId, Tool, ToolRequest};

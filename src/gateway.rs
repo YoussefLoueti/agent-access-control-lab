@@ -1,8 +1,10 @@
 use std::io;
+use std::time::SystemTime;
 
 use crate::approval::{ApprovalDecision, ApprovalManager, ApprovalManagerError, ApprovalReview};
 use crate::audit::{AuditLogger, AuditRecord, ExecutionStatus, RegistryRejectionReason};
-use crate::authz::{Decision, DecisionError, Effect, RequestId, ToolRequest};
+use crate::authz::{Decision, DecisionError, Effect, IncomingToolRequest, RequestId, ToolRequest};
+use crate::identity::AgentIdentity;
 use crate::policy::{LoadedPolicy, PolicyEngine};
 use crate::tools::{
     ExecutionError, ExecutionResult, MockToolExecutor, RegistryLookupError, ToolRegistry,
@@ -95,26 +97,51 @@ impl Gateway {
             }
         }
     }
-    /// Processes a request through registry validation,
+
+    /// Processes untrusted input using a trusted agent identity.
     /// authorization, auditing, and decision routing.
+
     pub fn process_request(
         &mut self,
-        request: ToolRequest,
-    ) -> Result<GatewayOutcome, GatewayError> {
+        incoming_request: IncomingToolRequest,
+        trusted_identity: AgentIdentity,
+    ) -> Result<GatewayResponse, GatewayError> {
+        // Generate trusted request metadata.
+        let request_id = RequestId::new(uuid::Uuid::new_v4().to_string())
+            .expect("UUID v4 must produce a non-empty request ID");
+
+        let timestamp = SystemTime::now();
+
+        // Construct the internal trusted request.
+        let request = ToolRequest::new(
+            request_id.clone(),
+            timestamp,
+            trusted_identity,
+            incoming_request.tool().clone(),
+            incoming_request.operation().clone(),
+            incoming_request.arguments().clone(),
+        );
+
         self.validate_registry(&request)?;
 
         let decision = self.evaluate_policy(&request)?;
         self.audit_decision(&request, &decision)?;
 
-        match self.route_decision(&request, &decision)? {
+        let outcome = match self.route_decision(&request, &decision)? {
             DecisionRoute::Execute => {
                 let result = self.execute_and_audit(&request)?;
-                Ok(GatewayOutcome::Executed(result))
+                GatewayOutcome::Executed(result)
             }
-            DecisionRoute::Denied => Ok(GatewayOutcome::Denied),
-            DecisionRoute::AwaitingApproval => Ok(GatewayOutcome::AwaitingApproval),
-        }
+            DecisionRoute::Denied => GatewayOutcome::Denied,
+            DecisionRoute::AwaitingApproval => GatewayOutcome::AwaitingApproval,
+        };
+
+        Ok(GatewayResponse {
+            request_id,
+            outcome,
+        })
     }
+
     /// Executes an authorized request and audits its outcome.
     fn execute_and_audit(&self, request: &ToolRequest) -> Result<ExecutionResult, GatewayError> {
         match self.executor.execute(request) {
@@ -243,4 +270,19 @@ enum DecisionRoute {
     Execute,
     Denied,
     AwaitingApproval,
+}
+
+pub struct GatewayResponse {
+    request_id: RequestId,
+    outcome: GatewayOutcome,
+}
+
+impl GatewayResponse {
+    pub fn request_id(&self) -> &RequestId {
+        &self.request_id
+    }
+
+    pub fn outcome(&self) -> &GatewayOutcome {
+        &self.outcome
+    }
 }
