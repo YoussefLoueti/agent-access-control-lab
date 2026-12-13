@@ -1,10 +1,10 @@
 # Design Decisions
 
-Each entry records the context, the choice, and its consequences. Decisions describe the project's intended behavior and clarify which parts are currently implemented.
+This document records the architectural and security decisions behind the project. Each decision distinguishes the chosen design from its current implementation status.
 
-## D-001 Effective permissions are an intersection
+## D-001 Effective permissions must not exceed delegated authority
 
-**Decision:** An agent acting for a user may perform only operations permitted by both the user's delegated authority and the agent's own capabilities, narrowed by task scope.
+**Decision:** An agent acting on behalf of a user should only perform operations permitted by the user's delegated authority, the agent's capabilities, and the task scope.
 
 \[
 P_{\text{effective}} =
@@ -13,118 +13,176 @@ P_{\text{user delegated}}
 \cap P_{\text{task}}
 \]
 
-**Rationale:** Delegation must not amplify authority. Starting an agent must not become a way to bypass the user's permissions.
+**Rationale:** Delegation must never amplify the user's authority.
 
-**Consequence:** Modeled conceptually. Full delegation, `UserIdentity`, and `DelegationContext` are deferred beyond v0.2.
+**Status:** Conceptual design only. User identity, delegation context, and effective-permission intersection are deferred.
 
-## D-002 Rules use separate fields
+## D-002 Authorization rules use separate fields
 
-**Decision:** A rule has separate `role`, `tool`, and `operation` fields instead of a combined string.
+**Decision:** Each rule defines its role, tool, operation, and effect separately.
 
-**Rationale:** This provides an explicit model without string parsing. Each dimension can be validated and extended independently.
+**Rationale:** Explicit fields avoid fragile string parsing and allow each dimension to evolve independently.
 
-## D-003 Deny overrides Allow
+## D-003 Authorization uses restrictive effect precedence
 
-**Decision:** When several rules match, an explicit `Deny` wins. With no matching rule, the request is denied.
+**Decision:** When multiple rules match, the most restrictive effect wins:
 
-**Rationale:** A broad `Allow` must not override a restrictive rule.
+1. Deny
+2. RequireApproval
+3. Allow
 
-## D-004 No wildcards in v0.1
+If no rule matches, the request is denied.
 
-**Decision:** Exact matching only.
+All matching rules across the caller's roles are considered before applying this precedence. A Deny from any matching role overrides an Allow or RequireApproval from another.
 
-**Rationale:** A wildcard can silently widen a permission when new roles, tools, or operations appear. Wildcards may be reconsidered with defined semantics and dedicated security tests.
+**Rationale:** Combining roles or adding permissions must never silently override a restrictive rule.
 
-## D-005 Identity is supplied by the trusted test harness
+**Status:** Implemented in the policy engine, with exact matching and deterministic evaluation.
 
-**Decision:** In the current prototype, the simulated agent cannot provide or modify its own identity or roles. Identity is supplied by the trusted test harness.
+## D-004 Wildcards are excluded from the initial policy model
 
-**Rationale:** There is no authentication in the current implementation. This is a controlled testing assumption, not a production security mechanism.
+**Decision:** Roles, tools, and operations use exact matching.
 
-**Consequence:** Authenticated identity resolution is deferred to a later milestone.
+**Rationale:** Wildcards can unintentionally widen access when new roles, tools, or operations are introduced.
 
-## D-006 Unknown tools are denied
+**Future consideration:** Wildcards may be reconsidered only with clearly defined semantics and dedicated security tests.
 
-**Decision:** Requests for unregistered tools must be denied, recorded, and never forwarded. The reason (`UnknownTool`) is distinct from an unauthorized operation on a known tool.
+## D-005 Identity comes from a trusted application boundary
 
-**Rationale:** The system must not authorize or forward requests for tools it does not recognize. This follows default-deny and fail-closed principles.
+**Decision:** The Gateway receives `AgentIdentity` from its trusted caller. The agent's incoming request does not determine its own identity or roles.
 
-**Consequence:** `UnknownTool` is represented in the authorization model. A complete tool registry and gateway enforcement are not yet implemented.
+**Rationale:** Untrusted input must not be allowed to assign its own permissions.
 
-## D-007 Revocation must take effect on subsequent authorization checks
+**Status:** The trust boundary is implemented, but authentication and identity verification are not. The application integrating the Gateway is responsible for providing a verified identity.
 
-**Decision:** When a user's access is revoked, subsequent operations using a delegation derived from that authority must not continue relying on the revoked permissions.
+## D-006 Unknown tools and unsupported operations are rejected
 
-**Rationale:** A delegation cannot outlive the authority it derives from. Waiting for the original expiry can leave an unwanted access window.
+**Decision:** A request must reference a registered tool and a supported operation. Invalid requests are rejected before policy evaluation or execution and recorded in the audit log.
 
-**Consequence:** Delegation validity must be checked against current authorization state when a request is evaluated. Full delegation and revocation handling are not implemented yet. The current prototype makes one authorization decision per request; it does not revalidate already-authorized in-flight operations.
+**Rationale:** The system must never forward requests for capabilities it does not recognize.
 
-For high-impact operations, stronger guarantees may require revalidation, synchronization, or other execution-time controls.
+**Status:** Implemented through the tool registry and Gateway validation.
 
-## D-008 Identity and request identifiers are validated at construction
+## D-007 Revocation must affect subsequent authorization decisions
 
-**Decision:** Identifier types (`AgentId`, `Role`, `Tool`, `Operation`, `RequestId`, and `RuleId`) reject empty values and trim surrounding whitespace. Fields are private. An `AgentIdentity` rejects duplicate roles.
+**Decision:** When delegated authority is revoked, subsequent requests must not continue relying on stale permissions.
 
-**Rationale:** Invalid values should not enter the core model. Exact-match rules make inconsistent normalization a potential authorization bug.
+**Rationale:** A delegation must not outlive the authority from which it was derived.
 
-**Consequence:** Identifiers are trimmed but remain case-sensitive. For example, `Admin` and `admin` are distinct identifiers. No automatic lowercasing is performed.
+**Status:** Deferred with the delegation model. The current prototype evaluates each request independently but does not revalidate already-authorized in-flight operations.
 
-## D-009 Effect precedence: Deny, then RequireApproval, then Allow
+**Future consideration:** High-impact operations may require execution-time revalidation, synchronization, or other controls.
 
-**Decision:** When several rules match, the most restrictive effect wins. Matching considers all roles of the caller, so a `Deny` from any role overrides an `Allow` from another.
+## D-008 Identifiers are validated at construction
 
-**Rationale:** Combining roles must never silently widen access.
+**Decision:** Core identifier types reject empty values and normalize surrounding whitespace. Their internal values remain private. `AgentIdentity` also rejects duplicate roles.
 
-**Consequence:** The policy engine evaluates all matching rules and applies this precedence deterministically.
+**Rationale:** Invalid identifiers should not enter the authorization model. Consistent normalization is particularly important when authorization relies on exact matching.
 
-## D-010 The engine is stateless and receives the policy per call
+**Consequence:** Identifiers remain case-sensitive. For example, `Admin` and `admin` are distinct values.
 
-**Decision:** `PolicyEngine::evaluate` holds no policy state. The policy is passed into each evaluation call.
+## D-009 Policy evaluation is stateless
 
-**Rationale:** This makes evaluation deterministic and easy to test. It is also compatible with immutable policy snapshots later.
+**Decision:** `PolicyEngine::evaluate` receives the policy for each evaluation instead of maintaining its own mutable policy state.
 
-## D-011 Duplicate rule IDs are rejected
+**Rationale:** This keeps evaluation deterministic, easier to test, and compatible with immutable policy snapshots.
 
-**Decision:** A `Policy` cannot contain two rules with the same ID.
+## D-010 Policy rule identifiers must be unique
 
-**Rationale:** The matched rule ID in a decision and its audit record must identify exactly one rule.
+**Decision:** A policy cannot contain multiple rules with the same identifier.
 
-**Consequence:** Duplicate rule IDs are rejected when constructing a policy, including policies loaded from JSON configuration.
+**Rationale:** A matched rule ID must identify exactly one rule, including when referenced by an audit record.
 
-## D-012 JSON is the initial policy configuration format
+**Status:** Enforced during policy construction and JSON policy loading.
 
-**Decision:** JSON is the initial external policy configuration format, using `serde_json` and schema version `1.0`.
+## D-011 JSON is the initial policy configuration format
 
-**Rationale:** JSON is straightforward to parse, validate, inspect, and edit. It provides configuration flexibility without requiring changes to the authorization engine.
+**Decision:** JSON is used for external policy configuration, with `serde_json` and schema version `1.0`.
 
-**Consequence:** The loader is kept separate from policy evaluation. This allows alternative configuration formats, such as YAML or Cedar-based integration, to be explored later without redesigning the authorization engine.
+**Rationale:** JSON provides a straightforward way to configure roles, tools, operations, and rules without recompiling the application.
 
-The initial priority is making roles, tools, operations, and rules configurable without recompilation. Richer policy-language conditions, such as time restrictions, resource sensitivity, task context, and approval conditions, are deferred.
+**Consequence:** Configuration loading remains separate from policy evaluation. Alternative formats, such as YAML or Cedar integration, can be explored later.
 
-## D-013 Audit records reuse the request timestamp
+Rich policy conditions involving time, resource sensitivity, task context, or additional approval requirements are deferred.
 
-**Decision:** An `AuditRecord` uses the timestamp already captured in its originating `ToolRequest`. The audit logger does not generate a second timestamp.
+## D-012 The tool registry is separate from authorization
 
-**Rationale:** A request should have one consistent timestamp across authorization and auditing. Generating another timestamp during logging could create ambiguity about when the request entered the system.
+**Decision:** The registry describes available tools and their supported operations. It does not determine whether an agent is authorized to use them.
 
-**Consequence:** The audit timestamp represents request creation or entry time, not the time the record is written to disk.
+Only trusted application code manages registry entries. Agents cannot register or modify tools.
 
-The current logger appends JSONL records locally. This does not by itself provide tamper-resistant or centralized audit storage.
+Duplicate trusted registrations merge their supported operations.
+
+**Rationale:** Knowing that a capability exists must not imply permission to use it. Separating discovery from authorization keeps responsibilities clear.
+
+**Status:** Implemented as an in-memory registry owned by the Gateway.
+
+## D-013 The executor does not make authorization decisions
+
+**Decision:** Tool execution happens only after the Gateway has validated the request and completed the required authorization and approval routing.
+
+The executor is responsible for execution, not permission evaluation.
+
+**Rationale:** Execution components should not become alternative authorization paths.
+
+**Status:** Implemented with a mock executor supporting simulated database reads. No real database or external tool is connected.
+
+## D-014 Approval is tied to the original request
+
+**Decision:** A human review applies to the original pending request, identified by its `RequestId`. Approval cannot be reused to execute another request.
+
+The approval manager controls the request lifecycle and prevents repeated execution through explicit state transitions.
+
+Approval decisions are committed through an explicit lifecycle. Requests cannot return to a pending state or be automatically re-executed after reaching a terminal or uncertain state.
+
+**Rationale:** Approval must not become a reusable permission or an opportunity to substitute different request arguments.
+
+**Status:** Implemented with in-memory approval state. Reviewer authentication remains the responsibility of the trusted application integrating the Gateway.
+
+## D-015 Required audit failures must fail closed
+
+**Decision:** The Gateway must not proceed with an action when the required pre-execution audit record cannot be written.
+
+If an audit failure occurs during an approval decision, the request enters an uncertain state and cannot proceed automatically.
+
+A failure to record an execution outcome is different: the operation may already have completed and cannot be undone by an audit failure. The Gateway reports the audit-related error and preserves the execution outcome in its internal lifecycle state.
+
+**Rationale:** Authorization and approval decisions must remain accountable. Continuing without the required pre-execution audit record would weaken that guarantee. However, an audit failure after execution cannot reverse an external side effect.
+
+**Consequence:** The current implementation does not provide automatic recovery from uncertain audit writes. A failed write may have partially reached the file, so blindly retrying could create ambiguity.
+
+## D-016 Audit records reuse the request timestamp
+
+**Decision:** An `AuditRecord` uses the timestamp captured in its originating `ToolRequest`. The logger does not generate another timestamp.
+
+**Rationale:** All events associated with a request should share a consistent request-entry timestamp.
+
+**Consequence:** The timestamp represents request creation or entry time, not the time the record reaches disk.
+
+The current logger appends local JSONL records. This does not provide tamper-resistant, centralized, or guaranteed durable audit storage.
+
+## D-017 The Gateway owns the request lifecycle
+
+**Decision:** The Gateway coordinates registry validation, policy evaluation, audit recording, approval, and execution. Internal managers and components are not exposed as independent authorization entry points.
+
+**Rationale:** Centralizing orchestration makes it harder for integrations to bypass required security checks.
+
+**Status:** Implemented for the current in-process prototype.
 
 ---
 
 # Research Directions
 
-Open questions and areas for further investigation. These are not commitments to implement in the current milestone.
+These are open questions, not commitments or claims about implemented functionality.
 
 ## R-001 Identity state and authorization state separation
 
-**Question:** Should an agent's in-memory identity be the source of truth for its permissions?
+**Question:** Should an agent's identity representation also be the source of truth for its effective permissions?
 
-**Observation:** Updating an agent's local role collection does not guarantee that all authorization instances have received a revocation.
+**Observation:** Updating an agent's local roles does not guarantee that every authorization instance has received a revocation.
 
-**Research direction:** Separate identity representation from effective authorization state. Investigate permission versioning, revocation propagation, cache invalidation, and request-time authorization.
+**Research direction:** Investigate permission versioning, revocation propagation, cache invalidation, and request-time authorization.
 
-**Security requirement:** Once a revocation is effective, subsequent authorization decisions must not rely on stale permissions.
+**Security requirement:** Once a revocation becomes effective, subsequent authorization decisions must not rely on stale permissions.
 
-Related: D-007. See also [Future Work](future-work.md).
+Related: D-001, D-005, D-007.

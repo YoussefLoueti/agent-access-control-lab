@@ -1,180 +1,230 @@
 # Data Model
 
-Core types, their meaning, and the version in which they were introduced.
+This document describes the main data structures used by Agent Access Control Lab and how they work together.
 
-## Types
+The model separates four concerns:
 
-| Type                | Meaning                                                                             | Version |
-| ------------------- | ----------------------------------------------------------------------------------- | ------- |
-| `Role`              | A named category of permissions (for example, `monitoring`, `admin`)                | v0.1    |
-| `AgentId`           | Unique identifier for an AI agent                                                   | v0.1    |
-| `AgentIdentity`     | Agent ID and the roles assigned to that agent                                       | v0.1    |
-| `Tool`              | The target system (for example, `ops`, `db`)                                        | v0.1    |
-| `Operation`         | The action requested on a tool (for example, `read_logs`)                           | v0.1    |
-| `ToolRequest`       | One request: request ID, timestamp, identity, tool, operation, and JSON arguments   | v0.1    |
-| `RequestId`         | Unique identifier for one request                                                   | v0.1    |
-| `Rule`              | Role, tool, operation, and effect stored as separate fields                         | v0.1    |
-| `RuleId`            | Unique identifier for one rule                                                      | v0.1    |
-| `Policy`            | A collection of authorization rules                                                 | v0.1    |
-| `Effect`            | `Allow`, `Deny`, or `RequireApproval`                                               | v0.1    |
-| `Decision`          | Authorization result, reason, optional matched rule ID, and optional denial reason  | v0.1    |
-| `PolicyMetadata`    | Descriptive policy information: policy ID, name, optional description, and revision | v0.2    |
-| `LoadedPolicy`      | A validated policy together with its metadata                                       | v0.2    |
-| `PolicyLoader`      | Parses and validates policy configuration from JSON                                 | v0.2    |
-| `AuditRecord`       | Snapshot of a request and its authorization decision                                | v0.2    |
-| `AuditLogger`       | Appends audit records to a JSONL file                                               | v0.2    |
-| `Sensitivity`       | Risk level of an operation, intended to help drive approval decisions               | v0.3    |
-| `UserIdentity`      | The human on whose behalf an agent acts                                             | later   |
-| `DelegationContext` | Grant from a user to an agent, including scope, task, and expiry                    | later   |
-| `ExecutionResult`   | Result of a mock tool execution: request ID, tool, operation and JSON output        | v0.3    |
-| `ExecutionError`    | Error returned when a mock operation or its arguments are unsupported or invalid    | v0.3    |
+- Who is making a request?
+- What operation is being requested?
+- Is that operation authorized?
+- What happened after the decision?
 
-## Identity model
+## 1. Identity
 
-A human user and an AI agent are different principals.
+The `identity` module represents an agent and its assigned roles.
 
-```text
-Human user
-    | delegates authority
-    v
-AI agent
-    | requests an operation
-    v
-Authorization engine
-```
+| Type            | Purpose                                 |
+| --------------- | --------------------------------------- |
+| `AgentId`       | Identifies an agent.                    |
+| `Role`          | Represents a role assigned to an agent. |
+| `AgentIdentity` | Combines an agent ID with its roles.    |
 
-In v0.1, only `AgentIdentity` exists. It is supplied by the trusted test harness. It represents test identity data, not an authenticated identity.
+An `AgentIdentity` is an identity representation, not proof of authentication. The trusted application supplies it to the Gateway.
 
-The identity model is intentionally separate from authentication and delegation. Those capabilities are future work.
+Duplicate roles are rejected when constructing an identity.
 
-### Identity invariants (v0.1)
+## 2. Requests
 
-- `AgentId` and `Role` must be non-empty.
-- An `AgentIdentity` cannot contain duplicate roles.
-- Fields are private; construction is validated.
-- Identifiers are trimmed during construction.
-- An identity represents the caller, but is not proof of authentication or the source of truth for effective permissions (see R-001 in [Decisions](Decisions.md)).
+The `authz` module distinguishes untrusted incoming data from the enriched request used internally.
 
-## Effective permissions
+### IncomingToolRequest
 
-An agent acting on behalf of a user may perform only what both the user's delegated authority and the agent's own capabilities permit, further narrowed by the task:
+Represents the operation requested by an agent.
 
-\[
-P_{\text{effective}} =
-P_{\text{user delegated}}
-\cap P_{\text{agent}}
-\cap P_{\text{task}}
-\]
+Contains:
 
-Delegation must not amplify authority.
+- Tool
+- Operation
+- Arguments
 
-This permission intersection is a design principle. Full user delegation and task-scoped permissions are not implemented in v0.1 or v0.2.
+It does not contain an agent identity, request ID, or timestamp.
 
-## Policy configuration (v0.2)
+### ToolRequest
 
-Policies can now be loaded from external JSON configuration rather than being defined only in code.
+Created by the Gateway after receiving the incoming request and trusted identity.
 
-The initial configuration format uses JSON with schema version `1.0`.
+Contains:
 
-A policy configuration contains:
+- `RequestId`
+- Timestamp
+- `AgentIdentity`
+- Tool
+- Operation
+- Arguments
 
-- `schema_version`: identifies the configuration format.
-- `metadata`: policy ID, name, optional description, and revision.
-- `default_effect`: currently supports `deny`.
-- `rules`: the authorization rules.
+The same request ID and timestamp are reused throughout authorization, approval, execution, and auditing.
 
-The `PolicyLoader` parses and validates the configuration before producing a `LoadedPolicy`.
+### Supporting types
 
-Validation includes:
+| Type        | Purpose                                   |
+| ----------- | ----------------------------------------- |
+| `Tool`      | Identifies the requested tool.            |
+| `Operation` | Identifies the operation on that tool.    |
+| `RequestId` | Identifies one request across the system. |
 
-- Supported schema version.
-- Required metadata values and a revision greater than zero.
-- Valid, non-empty rule identifiers and fields.
-- Duplicate rule ID detection.
-- Rejection of unknown configuration fields.
+## 3. Authorization and policy
 
-The initial goal is configuration flexibility: roles, tools, operations, and rules can be changed without recompiling the application.
+The authorization model describes the result of evaluating a request.
 
-More advanced policy conditions, alternative formats such as YAML, and possible Cedar integration are deferred to later work.
+### Rule and Policy
 
-## Audit model (v0.2)
+A `Rule` matches an exact combination of:
 
-An `AuditRecord` captures a snapshot of an authorization decision.
+- Role
+- Tool
+- Operation
 
-It contains:
+It defines one effect: `Allow`, `Deny`, or `RequireApproval`.
 
-- Request ID.
-- Request timestamp.
-- Agent identity snapshot, including its roles.
-- Requested tool and operation.
-- Authorization decision.
+A `Policy` is a collection of rules with unique rule IDs.
 
-The record is built from the original `ToolRequest` and its `Decision`. It reuses the request timestamp rather than generating a second timestamp.
+### Decision
 
-**Timestamp meaning:** the timestamp represents when the request was created or entered the system, not when the audit record was written to disk.
+The policy engine produces a `Decision` containing:
 
-`AuditLogger` serializes records as JSON Lines (JSONL) and appends them to a file. Each record is stored as a separate JSON line.
+| Field           | Meaning                                                 |
+| --------------- | ------------------------------------------------------- |
+| Effect          | Allow, Deny, or RequireApproval.                        |
+| Reason          | Human-readable explanation.                             |
+| Matched rule ID | The rule responsible for the decision, when applicable. |
+| Denial reason   | No matching rule or explicit deny, when denied.         |
 
-The current implementation is a local prototype. It does not yet provide centralized collection, tamper-resistant storage, or a complete audit pipeline integrated with tool execution.
+The model supports default-deny behavior. Explicit Deny takes precedence over other matching effects.
 
-## Denial reasons (`DenialReason`)
+### Policy configuration
 
-Denials carry a distinguishable reason so the authorization result and audit record can explain why a request was denied.
+| Type             | Purpose                                                     |
+| ---------------- | ----------------------------------------------------------- |
+| `PolicyLoader`   | Reads and validates JSON policy configuration.              |
+| `LoadedPolicy`   | Holds a validated policy and its metadata.                  |
+| `PolicyMetadata` | Stores policy ID, name, optional description, and revision. |
 
-| Reason             | Meaning                                                    |
-| ------------------ | ---------------------------------------------------------- |
-| `UnknownTool`      | The requested tool is not registered                       |
-| `UnknownOperation` | The tool is registered, but the requested operation is not |
-| `NoMatchingRule`   | No rule matches the request (default deny)                 |
-| `ExplicitDeny`     | A matching rule explicitly denies the request              |
+The current configuration format uses schema version `1.0` and supports a default effect of `deny`.
 
-The first two reasons are represented in the authorization model. A complete tool registry, which can establish whether a tool or operation is registered, remains future work.
+## 4. Tool registry and execution
 
-## Rule matching and precedence (v0.1)
+### ToolRegistry
 
-- Exact matching on role, tool, and operation; no wildcards.
-- A request matches a rule if any of the caller's roles matches.
-- All matching rules are considered before determining the result.
+Stores registered tools and their supported operations.
 
-When several rules match, the precedence is:
+- Registration is performed by trusted application code.
+- Registering an existing tool merges its supported operations.
+- Duplicate operations are naturally deduplicated.
+- The registry validates availability, not authorization.
 
-| Order | Condition                              | Result                  |
-| ----- | -------------------------------------- | ----------------------- |
-| 1     | No rule matches                        | Deny (`NoMatchingRule`) |
-| 2     | Any matching rule is `Deny`            | Deny (`ExplicitDeny`)   |
-| 3     | Any matching rule is `RequireApproval` | `RequireApproval`       |
-| 4     | Otherwise                              | Allow                   |
+### Mock execution
 
-An explicit denial therefore takes precedence over both approval requirements and allows.
+The current executor simulates a `database.read` operation.
 
-## Invariants
+| Type               | Purpose                                                          |
+| ------------------ | ---------------------------------------------------------------- |
+| `MockToolExecutor` | Simulates tool execution.                                        |
+| `ExecutionResult`  | Contains the request ID, tool, operation, and structured output. |
+| `ExecutionError`   | Represents unsupported operations or invalid arguments.          |
 
-- Identifiers are non-empty and trimmed during construction.
-- Fields are private and construction is validated.
-- `AgentIdentity` contains no duplicate roles.
-- `Policy` contains no duplicate rule IDs.
-- A `Decision` has a denial reason if and only if its effect is `Deny`.
-- An identity represents the caller, not proof of authentication or the source of truth for effective permissions (R-001).
-- The authorization engine uses deterministic rule evaluation; an AI model does not make authorization decisions.
-- The default authorization outcome is deny.
+No real database or external service is accessed.
 
-## Mock execution
+The executor does not make authorization decisions. The Gateway coordinates its use after the required checks.
 
-`MockToolExecutor` simulates supported tool operations without contacting
-external services.
+## 5. Human approval
 
-The initial implementation supports `database.read`, which expects an
-object containing a non-empty string `table` argument.
+The `approval` module represents a human review and tracks the lifecycle of requests requiring approval.
 
-`ExecutionResult` preserves the original request ID, tool and operation,
-along with the simulated JSON output.
+### Review information
 
-The executor does not perform authorization. Its API must only be called
-by trusted orchestration after the required security checks.
+| Type               | Purpose                                           |
+| ------------------ | ------------------------------------------------- |
+| `ReviewerId`       | Identifies the human reviewer.                    |
+| `ApprovalDecision` | Represents Approve or Reject.                     |
+| `ReviewReason`     | Stores the review rationale.                      |
+| `ApprovalReview`   | Combines reviewer identity, decision, and reason. |
 
-## Related documents
+A reviewer ID is not proof of authentication. The trusted application must authenticate the reviewer before submitting a review.
 
-- [Architecture](architecture.md)
-- [Threat Model](Threat%20model.md)
-- [Decisions](Decisions.md)
-- [Roadmap](Roadmap.md)
+### Approval lifecycle
+
+`ApprovalStatus` represents the state of an approval request:
+
+- `Pending`
+- `DecisionInProgress`
+- `Approved`
+- `Rejected`
+- `DecisionAuditUncertain`
+- `ExecutionInProgress`
+- `Executed`
+- `ExecutionFailed`
+
+The internal `ApprovalManager` manages these transitions. Its `PendingApproval` records retain the original request, current status, and review information.
+
+The state machine prevents a rejected, uncertain, or already executed approval request from being reused for another execution attempt.
+
+## 6. Audit records
+
+The `audit` module records important events associated with a request.
+
+### AuditRecord
+
+Each record contains:
+
+- Request ID
+- Original request timestamp
+- Agent identity
+- Tool
+- Operation
+- Audit outcome
+
+### AuditOutcome
+
+Four event categories are supported:
+
+| Event                  | Recorded information                   |
+| ---------------------- | -------------------------------------- |
+| Authorization decision | The policy decision.                   |
+| Registry rejection     | Unknown tool or unsupported operation. |
+| Human review           | The reviewer, decision, and reason.    |
+| Execution              | Succeeded or Failed.                   |
+
+`AuditLogger` appends serialized records to a local JSONL file.
+
+Audit timestamps reuse the original `ToolRequest` timestamp rather than generating a new timestamp when the record is written.
+
+## 7. Gateway response
+
+The Gateway coordinates the components and exposes a consistent response model.
+
+### GatewayResponse
+
+Contains:
+
+- Original `RequestId`
+- `GatewayOutcome`
+
+### GatewayOutcome
+
+The current outcomes are:
+
+| Outcome                     | Meaning                       |
+| --------------------------- | ----------------------------- |
+| `Executed(ExecutionResult)` | The mock operation completed. |
+| `Denied`                    | The request was rejected.     |
+| `AwaitingApproval`          | Human review is required.     |
+
+`GatewayError` represents failures involving registry validation, policy evaluation, approval, execution, or auditing.
+
+The Gateway owns the approval manager and coordinates the request lifecycle.
+
+## 8. Data model evolution
+
+The current types are intentionally small and suitable for a local prototype.
+
+Future development may extend them with:
+
+- Authenticated agent and reviewer identities.
+- User identity and delegated execution context.
+- More expressive policy conditions and additional policy formats.
+- Persistent approval records and recovery.
+- Real tool execution through MCP and HTTP connectors.
+- Stronger audit integrity and centralized storage.
+- Execution idempotency and safer retry handling.
+
+These are planned extensions, not capabilities of the current implementation. Their proposed development is tracked in the project roadmap.

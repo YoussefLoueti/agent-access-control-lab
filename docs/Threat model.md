@@ -1,82 +1,126 @@
 # Threat Model
 
-This document identifies the assets, trust boundaries, and threat scenarios relevant to the Agent Access Control Lab.
+## 1. Purpose
 
-The project is developed incrementally. Mitigations are classified according to the current implementation; planned controls are not treated as existing protections.
+Agent Access Control Lab explores how to prevent AI agents from exercising unrestricted access to tools.
 
-## Assets
+The main security concern is not simply whether an agent can make a request. It is whether that request can be validated, authorized, controlled, and recorded before an operation is performed.
 
-- Enterprise tools and the data they expose.
-- Policy definitions and configuration metadata.
-- Authorization decisions.
-- Audit records and their integrity.
-- Agent identity and role assignments.
-- Credentials and delegated authority (once credential management and delegation are implemented).
-- Configuration files and the integrity of the authorization engine.
+This threat model describes the protections implemented in v0.3 and the limitations that remain.
 
-## Trust boundaries
+## 2. Security objectives
 
-| Component                                           | Trust level                                           | Rationale                                                                                                          |
-| --------------------------------------------------- | ----------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------ |
-| LLM and its output                                  | Untrusted                                             | May hallucinate, follow malicious instructions, or be prompt-injected.                                             |
-| Agent harness and tool arguments                    | Untrusted                                             | Requests and arguments may be influenced by untrusted model output.                                                |
-| Identity claims made by the agent                   | Untrusted                                             | An agent must not be allowed to assign itself roles or privileges.                                                 |
-| Trusted identity provider / gateway identity source | Trusted (planned)                                     | Must establish the caller's identity independently of agent claims.                                                |
-| Gateway and authorization engine                    | Trusted                                               | Intended enforcement point for tool access.                                                                        |
-| Policy configuration files                          | Trusted input, must be protected                      | Changes to policy can change who is allowed to access enterprise tools.                                            |
-| Policy loader                                       | Trusted                                               | Must reject invalid or unsupported policy configurations before they are used.                                     |
-| Audit logger                                        | Trusted component, local storage not tamper-resistant | Records decisions, but the current implementation does not protect stored records against privileged modification. |
-| Enterprise tools                                    | Trusted to execute, not to authorize                  | Authorization is intended to happen before requests reach them.                                                    |
-| Human approver                                      | Trusted, but a social-engineering target              | Must be shown the exact operation and relevant arguments before approving.                                         |
+The prototype aims to:
 
-## Threat scenarios
+1. Prevent agents from deciding their own permissions.
+2. Reject tools and operations that are not registered.
+3. Apply deterministic, default-deny authorization.
+4. Require human review for operations configured to need approval.
+5. Prevent execution when required authorization or audit checks fail.
+6. Maintain traceability across the request lifecycle.
 
-| Scenario                                                                               | Mitigation / current status                                                                                                                                                                                            |
-| -------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Prompt injection causes a request for an unintended operation                          | Authorization is deterministic and independent of the agent's reasoning.                                                                                                                                               |
-| Agent claims a higher role                                                             | Identity is supplied by the trusted test harness in the current prototype. A production identity source is future work.                                                                                                |
-| A broad rule overrides a restrictive rule                                              | Explicit `Deny` overrides `Allow` and `RequireApproval` (D-009).                                                                                                                                                       |
-| Request for an unregistered tool                                                       | `UnknownTool` is represented as a denial reason. A complete tool registry and enforcement in the gateway are not yet implemented.                                                                                      |
-| Delegation amplifies authority                                                         | Effective permissions are designed as an intersection of user-delegated, agent, and task permissions. Full delegation is not implemented.                                                                              |
-| Stale delegation after user revocation                                                 | The design requires authorization checks on each new request. Full delegation and revocation handling are future work.                                                                                                 |
-| Misleading approval prompt                                                             | Approval must display the exact tool, operation, and relevant arguments. Human approval workflow is not implemented.                                                                                                   |
-| Audit record is modified or deleted                                                    | The current logger writes JSONL records in append mode. This does not prevent privileged users or processes from modifying or replacing the file. Tamper-resistant storage and integrity verification are future work. |
-| Policy configuration is modified without authorization                                 | The loader validates configuration structure and content, but does not authenticate the file's origin or enforce file access controls. File integrity protection is future work.                                       |
-| Unsupported or malformed policy configuration is loaded                                | The loader rejects unsupported schema versions, malformed JSON, unknown fields, invalid metadata, invalid identifiers, and duplicate rule IDs.                                                                         |
-| Policy changes while the system is running                                             | The current loader does not implement live reload or atomic policy activation. Safe reload and validate-before-activate behavior are future work.                                                                      |
-| Operation passes authorization, then permissions are revoked before execution (TOCTOU) | The current prototype does not implement execution-time revalidation. Stronger guarantees for sensitive operations are future work (see [Future Work](future-work.md)).                                                |
-| Conflicting rules across a caller's roles                                              | The most restrictive matching effect wins: `Deny`, then `RequireApproval`, then `Allow` (D-009).                                                                                                                       |
-| Ambiguous matched-rule reporting                                                       | Duplicate rule IDs are rejected when constructing a policy (D-011).                                                                                                                                                    |
-| In-memory identity becomes outdated after revocation                                   | The current prototype uses trusted test identity data and does not implement dynamic identity or delegation revocation.                                                                                                |
+## 3. Assets to protect
 
-## Out of scope
+| Asset                    | Security importance                                |
+| ------------------------ | -------------------------------------------------- |
+| Agent identity and roles | Determine whose permissions are evaluated.         |
+| Policy configuration     | Defines which operations can be authorized.        |
+| Tool registry            | Defines which capabilities are available.          |
+| Tool requests            | Carry the operation and arguments being evaluated. |
+| Approval decisions       | Control whether sensitive requests may proceed.    |
+| Audit records            | Provide a history of security-relevant events.     |
+| Execution results        | Represent the outcome of an authorized operation.  |
 
-The following threats are not addressed by the current prototype:
+## 4. Trust boundaries and assumptions
 
-- Real user or agent authentication.
-- Production identity-provider integration.
-- Network-level attacks and secure transport.
-- Compromise of the gateway host or its operating system.
-- Credential storage, distribution, and rotation.
-- Human approval workflow and approval identity verification.
-- Centralized audit collection and tamper-resistant audit storage.
-- Production policy distribution, signing, and integrity verification.
-- Atomic policy reload and concurrent policy-update handling.
+The prototype relies on a trusted application surrounding the Gateway.
 
-These are limitations of the current implementation, not claims that the corresponding risks are unimportant.
+- The Gateway receives an `AgentIdentity` from its caller. It does not authenticate the agent.
+- The application is responsible for supplying the correct identity and roles.
+- Registry initialization and mutation are performed by trusted application code.
+- Reviewer authentication must happen before the application constructs an `ApprovalReview`.
+- Policy configuration is assumed to come from a trusted source.
+- The mock executor does not access external systems.
 
-## Security assumptions
+These are explicit trust assumptions, not security capabilities already implemented by the prototype.
 
-- The authorization engine and its runtime are trusted.
-- The trusted component creating a `ToolRequest` supplies its identity and timestamp.
-- The agent cannot directly modify the authorization engine's internal identity or policy state.
-- Policy configuration is reviewed and controlled by an authorized administrator.
-- The current prototype is a local research implementation, not a production security gateway.
+## 5. Threats and current mitigations
 
-## Related documents
+| Threat                                      | Current mitigation                                                   | Remaining limitation                                                              |
+| ------------------------------------------- | -------------------------------------------------------------------- | --------------------------------------------------------------------------------- |
+| Agent requests an unauthorized operation    | Deterministic policy evaluation with default deny                    | Identity authentication is external.                                              |
+| Agent requests an unknown tool or operation | Registry validation before policy evaluation                         | Registry administration is not independently authenticated.                       |
+| Agent attempts to influence its permissions | Identity and policy are supplied by trusted application components   | Compromise of the trusted application is outside the current protection boundary. |
+| Conflicting authorization rules             | Explicit Deny takes precedence over other effects                    | Policy conditions and advanced conflict resolution are not implemented.           |
+| Agent bypasses required human review        | Gateway routes `RequireApproval` through the approval manager        | Reviewer authentication is not implemented.                                       |
+| Reuse of an approval decision               | Request-specific approval state and one-time execution transition    | Approval state is in memory and does not survive process restart.                 |
+| Audit failure before execution              | Gateway stops before routing the authorization decision              | Local file storage does not guarantee durable persistence.                        |
+| Audit failure after execution               | Gateway reports whether execution succeeded or failed                | Direct Allow execution has no persistent idempotency mechanism.                   |
+| Modification or loss of audit records       | JSONL records provide a structured event history                     | No tamper-evident storage, centralized collection, or guaranteed durability.      |
+| Invalid tool arguments                      | Mock executor validates supported arguments                          | Real connectors will need their own validation and isolation.                     |
+| Policy configuration errors                 | JSON loader validates configuration before producing a loaded policy | Policy provenance, signatures, and live updates are not implemented.              |
 
-- [Architecture](architecture.md)
-- [Data Model](Data%20model.md)
-- [Decisions](Decisions.md)
-- [Future Work](future-work.md)
-- [Roadmap](Roadmap.md)
+## 6. Important failure scenarios
+
+### Authorization audit failure
+
+The Gateway must successfully record the authorization decision before it routes the request to execution, denial, or approval.
+
+If the write fails, processing stops.
+
+### Approval audit uncertainty
+
+A human review is recorded before its decision is committed.
+
+If the audit write fails, the request enters `DecisionAuditUncertain`. The system does not treat the review as successfully approved or rejected.
+
+### Execution audit failure
+
+Execution and auditing are separate events.
+
+An operation may succeed even when the subsequent audit write fails. The Gateway preserves this distinction in its error result.
+
+For approval-based execution, the approval state is marked according to the known execution outcome, preventing a completed operation from being treated as safely retryable.
+
+### Process restart
+
+The registry and approval manager are in memory. Pending approvals and their lifecycle state are therefore not persistent.
+
+Recovery after restart is not guaranteed in v0.3.
+
+## 7. Out of scope
+
+The current prototype does not claim protection against:
+
+- Compromise of the host or trusted application.
+- Theft or forgery of agent credentials.
+- Compromised reviewer accounts.
+- Malicious or compromised real enterprise tools.
+- Tampering by an administrator with access to the local audit file.
+- Distributed execution races or cross-instance coordination.
+- Network attacks against MCP or HTTP endpoints, which are not implemented yet.
+
+These require additional trust, transport, and infrastructure controls.
+
+## 8. Future security improvements
+
+Future work should strengthen each existing component rather than replace the core authorization model.
+
+| Component     | Planned security evolution                                                          |
+| ------------- | ----------------------------------------------------------------------------------- |
+| Identity      | Authenticated agent identity and trusted identity resolution.                       |
+| Authorization | User delegation, task-scoped permissions, and richer policy conditions.             |
+| Policy        | Additional policy formats, protected configuration, and controlled policy updates.  |
+| Registry      | Authenticated administration, integrity protection, and controlled runtime updates. |
+| Approval      | Authenticated reviewers, persistent state, expiry, and recovery.                    |
+| Audit         | Durable storage, integrity protection, centralized collection, and monitoring.      |
+| Execution     | Real MCP/HTTP connectors, argument validation, isolation, and idempotency.          |
+| Gateway       | Authenticated transport, concurrency controls, and stronger failure recovery.       |
+
+## 9. Security position
+
+v0.3 demonstrates a controlled request lifecycle built around deterministic authorization, registry validation, audit logging, and human approval.
+
+It provides a foundation for experimenting with secure AI-agent tool access, but it is not a production security boundary.
+
+The most important remaining work is to establish authenticated identities, protect persistent state, secure audit records, and integrate real tools without weakening the existing authorization guarantees.

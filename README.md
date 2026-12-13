@@ -1,127 +1,216 @@
 # Agent Access Control Lab
 
-> Exploring secure authorization and controlled tool execution for AI agents.
-
-## Overview
-
-AI agents are increasingly capable of interacting with external tools, APIs, and enterprise systems.
-
-However, tool availability should not automatically imply permission to execute an operation.
-
-This project explores how an independent security layer can control AI agent access to enterprise tools through identity-aware authorization, least-privilege policies, deterministic decisions, and auditable authorization records.
-
-## Problem Statement
-
-What happens when an increasingly capable AI agent can use almost any enterprise tool, but the enterprise cannot blindly trust the agent?
-
-Details: [Problem Statement](docs/Problem%20statement.md)
-
-## Proposed Approach
-
-Develop a Rust-based security prototype that evaluates agent tool requests against deterministic authorization policies before execution.
-
-The project progressively explores:
-
-- Agent and user identity representation
-- Role-based access control
-- Task-scoped permissions
-- Configurable authorization policies
-- MCP request mediation
-- Authorization decisions and auditability
-- Controlled tool execution
-- Security testing and evaluation
-
-## Architecture
-
-The core principle:
+> A Rust-based security prototype exploring controlled tool access and authorization for AI agents.
 
 **The agent requests. The security layer decides. The system records.**
 
-### Current Implementation — v0.3
+## Overview
+
+AI agents are becoming increasingly capable of interacting with external tools, APIs, and enterprise systems.
+
+But access to a tool should not automatically mean permission to use it.
+
+Agent Access Control Lab explores how an independent security layer can mediate these interactions through deterministic authorization, least-privilege policies, controlled execution, human approval, and audit logging.
+
+**Core question:**
+
+What happens when an increasingly capable AI agent can use almost any enterprise tool, but the enterprise cannot blindly trust the agent?
+
+Read the [Problem Statement](docs/Problem%20statement.md).
+
+## Current Implementation — v0.3
+
+The project has evolved from a standalone policy engine into an integrated security gateway prototype.
+
+The current implementation includes:
+
+- Deterministic policy evaluation with default-deny and deny-overrides.
+- External JSON policy configuration and validation.
+- Local JSONL audit logging.
+- A trusted tool registry for validating supported tools and operations.
+- A mock tool executor.
+- A request-bound human approval workflow.
+- Gateway orchestration connecting validation, authorization, auditing, approval, and execution.
+
+### Current Architecture
+
+The Gateway coordinates the request lifecycle. Tool requests are validated, evaluated against policy, audited, and either denied, sent for human approval, or executed through the mock executor.
 
 ```mermaid
 flowchart TB
-    A["Simulated Agent"] --> B["ToolRequest"]
-    I["AgentIdentity"] --> B
+    A["Agent / Trusted Caller"]
+    A --> G["Security Gateway"]
 
-    F["policy.json"] --> L["PolicyLoader"]
-    L --> LP["LoadedPolicy"]
+    subgraph INIT["Trusted Application Configuration"]
+        PC["JSON Policy Configuration"] --> PL["Policy Loader"]
+        PL --> P["Loaded Policy"]
+        R["Tool Registry"]
+        AL["Audit Logger"]
+    end
 
-    B --> E["PolicyEngine"]
-    LP --> E
+    P --> G
+    R --> G
+    AL --> G
 
-    E --> D["Authorization Decision"]
+    subgraph FLOW["Request Lifecycle"]
+        G --> V{"Registry Validation"}
+        V -->|"Rejected"| RA["Audit Registry Rejection"]
+        RA --> REJ["Reject Request"]
+        V -->|"Valid"| PE["Policy Engine"]
 
-    D --> R["AuditRecord"]
-    B --> R
+        PE --> D["Authorization Decision"]
+        D --> DA["Audit Decision"]
+        DA --> CHECK{"Audit Successful?"}
 
-    R --> AL["AuditLogger"]
-    AL --> J["Local JSONL Audit File"]
+        CHECK -->|"No"| BLOCK["Stop — Fail Closed"]
+        CHECK -->|"Yes: Deny"| DENY["Denied"]
+        CHECK -->|"Yes: Allow"| EX["Mock Execution"]
+        CHECK -->|"Yes: Approval Required"| AP["Human Review"]
 
-    D --> OUT["Allow / Deny / RequireApproval"]
+        AP --> HA["Audit Human Review"]
+        HA --> HC{"Audit Successful?"}
+        HC -->|"No"| BLOCK
+        HC -->|"Yes: Rejected"| DENY
+        HC -->|"Yes: Approved"| EX
+
+        EX --> RES["Execution Result"]
+        RES --> EA["Audit Execution Outcome"]
+    end
+
+    RA --> AL
+    DA --> AL
+    HA --> AL
+    EA --> AL
+
+    DENY --> OUT["Gateway Response"]
+    RES --> OUT
+    AP --> OUT
 ```
 
-The diagram represents the current components and their relationships. They are not yet orchestrated through a complete gateway or connected to actual enterprise tools.
+### Implemented Security Behavior
 
-### Implemented capabilities
+- Unknown tools and unsupported operations are rejected.
+- Authorization decisions are deterministic and independent of an LLM.
+- Default-deny applies when no rule permits a request.
+- Explicit deny rules override approval and allow decisions.
+- Required audit writes must succeed before execution proceeds.
+- Human approval is bound to the original request.
+- Terminal approval and execution states cannot be reused.
+- Execution outcomes and failures are recorded.
 
-**Core authorization (v0.1)**
+### Current Limitations
 
-- Identity and authorization types.
-- Policy and rule models.
-- Deterministic policy evaluation.
-- Exact-match authorization.
-- Default-deny behavior.
-- Explicit deny-overrides precedence.
-- Integration tests covering core authorization scenarios.
+v0.3 is an integrated prototype, not a production-ready enterprise gateway.
 
-**Policy configuration (v0.2)**
+- Tool execution is simulated; no real enterprise services are connected.
+- MCP and HTTP transport integration are not implemented.
+- Agent and reviewer identities are supplied by trusted application code, not authenticated by the prototype.
+- Approval state and registry data are in memory.
+- Audit storage is local and is not tamper-resistant or centrally managed.
+- There is no persistent recovery or production-grade execution idempotency.
 
-- External JSON policy configuration.
-- Schema version validation.
-- Policy metadata and revision.
-- Policy loading and validation.
-- Duplicate rule ID detection.
-- Rejection of malformed and unsupported configurations.
+## Long-Term Architecture
 
-**Audit logging (v0.2)**
+The long-term direction is to evolve the prototype into a security mediation layer for AI agents accessing enterprise tools.
 
-- Audit record creation from requests and authorization decisions.
-- Agent identity snapshots.
-- Reuse of the original request timestamp.
-- Local JSONL audit file writing.
-- Appending multiple records without overwriting previous entries.
+The target architecture explores authenticated identities, delegated authorization, MCP and HTTP integration, controlled execution, credential brokering, policy governance, and centralized audit.
 
-**Tool registry and mock execution (v0.3 — component level)**
+### Target Architecture
 
-- In-memory registry of tools and supported operations.
-- Validation of registered tools and operations.
-- Mock execution of supported operations.
-- Structured execution results.
-- Argument validation for the initial mock operation.
-- Component-level tests.
+```mermaid
+flowchart TB
+    U["Human User"] --> A["AI Agent / Harness"]
 
-### Current limitations
+    subgraph ENTRY["Integration Layer"]
+        MCP["MCP Adapter"]
+        HTTP["HTTP Adapter"]
+        N["Request Normalization"]
+        MCP --> N
+        HTTP --> N
+    end
 
-The current implementation evaluates authorization requests and records decisions, but it is not yet a complete security gateway.
+    A --> MCP
+    A --> HTTP
 
-It does not yet provide:
+    subgraph ID["Identity and Delegation"]
+        AUTH["Authentication"]
+        AGENT["Agent Identity"]
+        USER["User Identity"]
+        DELEGATION["Delegation Context"]
 
-- Gateway orchestration connecting the components.
-- Real tool execution and MCP server communication.
-- Human approval workflow.
-- End-to-end execution flow.
-- Centralized or tamper-resistant audit storage.
-- Live policy reload or atomic policy activation.
+        AUTH --> AGENT
+        USER --> DELEGATION
+        AGENT --> DELEGATION
+    end
 
-### Architecture Documentation
+    N --> AUTH
 
-Explore the architecture at different stages:
+    subgraph SECURITY["Security Mediation"]
+        G["Authorization Gateway"]
+        REG["Tool Registry"]
+        PE["Policy Engine"]
+        D{"Authorization Decision"}
+        AP["Human Approval"]
+        EX["Controlled Execution"]
+        DENY["Reject Request"]
 
-- [Current Architecture — v0.2](docs/diagrams/v0.2-current.md)
-- [v0.3 Architecture](docs/diagrams/v0.3-next.md)
-- [Target Architecture](docs/diagrams/target-architecture.md)
-- [Detailed Architecture](docs/architecture.md)
+        G --> REG --> PE --> D
+        D -->|"Allow"| EX
+        D -->|"Require Approval"| AP
+        D -->|"Deny"| DENY
+        AP -->|"Approved"| EX
+        AP -->|"Rejected"| DENY
+    end
+
+    DELEGATION --> G
+
+    subgraph EXECUTION["External Integrations"]
+        ROUTER["Tool Execution Router"]
+        BROKER["Credential Broker"]
+        ADAPTER["Tool Adapters"]
+        SERVICES["MCP Servers / APIs / Enterprise Services"]
+
+        EX --> ROUTER
+        BROKER -.-> ADAPTER
+        ROUTER --> ADAPTER --> SERVICES
+        SERVICES --> ROUTER
+    end
+
+    subgraph GOVERNANCE["Governance"]
+        ADMIN["Authorized Administrators"]
+        CONFIG["Policy and Registry Configuration"]
+        ADMIN --> CONFIG
+    end
+
+    CONFIG --> REG
+    CONFIG --> PE
+
+    subgraph AUDIT["Audit and Monitoring"]
+        LOG["Centralized Audit System"]
+        MON["Security Monitoring"]
+        LOG --> MON
+    end
+
+    G -.-> LOG
+    AP -.-> LOG
+    EX -.-> LOG
+    DENY -.-> LOG
+    ROUTER -.-> LOG
+```
+
+This is a long-term architectural direction, not a description of implemented features.
+
+## Architecture Evolution
+
+The detailed diagrams document the project's evolution and distinguish implemented components from proposed work.
+
+| Diagram                                                     | Description                                      |
+| ----------------------------------------------------------- | ------------------------------------------------ |
+| [v0.1 — Historical](docs/diagrams/v0.1-current.md)          | Core identity and authorization engine           |
+| [v0.2 — Historical](docs/diagrams/v0.2-current.md)          | Policy configuration and audit logging           |
+| [v0.3 — Current](docs/diagrams/v0.3-current.md)             | Integrated Gateway, approval, and mock execution |
+| [v0.4 — Proposed](docs/diagrams/v0.4-proposed.md)           | MCP and HTTP transport integration               |
+| [Target Architecture](docs/diagrams/target-architecture.md) | Long-term enterprise security architecture       |
 
 ## Technology Stack
 
@@ -131,48 +220,45 @@ Explore the architecture at different stages:
 - Cargo
 - Serde
 - Serde JSON
+- UUID
 
-**Planned for future integration**
+**Planned integration technologies**
 
 - Tokio
 - Model Context Protocol (MCP)
-- Official Rust MCP SDK (`rmcp`)
+- Rust MCP SDK (`rmcp`)
 - HTTP transport
 
-## Development Status
+## Development Roadmap
 
-**Current milestone: v0.3 — Mock Tool Registry and Controlled Execution**
+| Milestone | Focus                                                              | Status      |
+| --------- | ------------------------------------------------------------------ | ----------- |
+| v0.1      | Identity and deterministic authorization                           | Completed   |
+| v0.2      | JSON policy loading and local audit logging                        | Completed   |
+| v0.3      | Tool registry, mock execution, approval, and Gateway orchestration | Implemented |
+| v0.4      | MCP and HTTP transport integration                                 | Proposed    |
+| v0.5      | Authenticated identity, delegation, and real connectors            | Planned     |
 
-The v0.3 registry and mock executor components are implemented and tested
-individually. Component orchestration, registry-rejection audit integration,
-and human approval remain in progress.
-
-Real MCP/API integrations are planned for a later milestone.
-
-- [Demo Scenario](docs/Demo.md)
-- [Development Roadmap](docs/Roadmap.md)
+See the [Roadmap](docs/Roadmap.md) for details.
 
 ## Documentation
 
-| Document                                   | Description                                                     |
-| ------------------------------------------ | --------------------------------------------------------------- |
-| [Architecture](docs/architecture.md)       | Components, request flow, and design principles                 |
-| [Architecture Diagrams](docs/diagrams/)    | Current implementation, next milestone, and target architecture |
-| [Data Model](docs/Data%20model.md)         | Core types and their meaning                                    |
-| [Threat Model](docs/Threat%20model.md)     | Trust boundaries and attack scenarios                           |
-| [Demo](docs/Demo.md)                       | Demonstration scenarios and expected behavior                   |
-| [Roadmap](docs/Roadmap.md)                 | Milestones and future directions                                |
-| [Decisions](docs/Decisions.md)             | Design decisions and their rationale                            |
-| [Research Notes](docs/Research%20notes.md) | Related projects and comparisons                                |
-| [Glossary](docs/Glossary.md)               | Project terminology                                             |
-| [Future Work](docs/future-work.md)         | Deferred features and research directions                       |
+| Document                                         | Description                                   |
+| ------------------------------------------------ | --------------------------------------------- |
+| [Architecture](docs/architecture.md)             | System components and request lifecycle       |
+| [Data Model](docs/Data%20model.md)               | Core types and their responsibilities         |
+| [Threat Model](docs/Threat%20model.md)           | Trust boundaries, threats, and mitigations    |
+| [Demo](docs/Demo.md)                             | Demonstration scenarios and expected behavior |
+| [Design Decisions](docs/Decisions.md)            | Architectural choices and rationale           |
+| [Research Notes](docs/Research%20notes.md)       | Related technologies and research directions  |
+| [Glossary](docs/Glossary.md)                     | Project terminology                           |
+| [Future Work](docs/future-work.md)               | Deferred capabilities and research directions |
+| [Problem Statement](docs/Problem%20statement.md) | Problem definition and project objectives     |
 
 ## Project Scope
 
-This is an independent learning and engineering research project. It is an evolving security prototype, not a production-ready enterprise security product.
+Agent Access Control Lab is an independent engineering and security research prototype.
 
-Its purpose is to explore how deterministic authorization, controlled tool access, and auditability can form a security boundary around AI agents.
+It is not a production-ready enterprise security product. Its purpose is to explore how deterministic authorization, controlled tool access, human oversight, and auditability can establish a security boundary around AI agents.
 
-## Long-Term Direction
-
-Investigate stronger identity models, delegated authorization, task-scoped permissions, secure execution, policy governance, and measurable security guarantees.
+The architecture and implementation will evolve as the project progresses.

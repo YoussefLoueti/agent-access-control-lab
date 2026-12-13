@@ -1,118 +1,101 @@
 # Future Work
 
-This document describes capabilities that are not fully implemented in the current prototype. Some have initial foundations introduced in v0.2; others remain research directions for future versions.
+This document describes possible improvements beyond the current v0.3 prototype. These are research directions, not commitments to implement every feature.
 
-These items are potential improvements, not commitments to implement every feature.
+The current prototype establishes the core authorization and request lifecycle. Future work should strengthen its security guarantees before expanding its integrations.
 
-## 1. Advanced Authorization
+## 1. Identity and Delegated Authorization
 
-- **Task-scoped permissions:** Restrict an agent's permissions to the specific task it was delegated to perform.
-- **Delegated authorization:** Calculate effective permissions using the intersection of user permissions, agent permissions, and task scope.
-- **Argument-aware authorization:** Evaluate actual tool arguments, not just the tool and operation. For example, allow access to staging resources but deny access to production resources.
-- **Wildcard policies:** Support controlled wildcards for roles, tools, and operations, with safeguards against unintended permission expansion.
-- **Policy conditions:** Support contextual rules based on resource attributes, environment, time, or other trusted context.
-- **Policy version tracking:** Identify which policy revision produced each authorization decision.
+The Gateway currently receives an `AgentIdentity` from trusted application code. It does not authenticate agents or represent the human users behind them.
 
-## 2. Identity and Permission Management
+Potential improvements:
 
-- **Real identity verification:** Replace test identities with trusted authentication mechanisms such as OAuth, mTLS, or signed identity assertions.
-- **User identity:** Introduce a verified human identity associated with each agent.
-- **Delegation lifecycle:** Create, expire, revoke, and inspect delegation grants.
-- **Permission revocation:** Ensure permission changes propagate to authorization checks.
-- **Permission versioning:** Track changes to identities, roles, and permissions to detect stale authorization state.
+- Integrate trusted identity verification, such as OAuth, mTLS, or signed identity assertions.
+- Introduce a verified human user identity.
+- Model explicit user-to-agent delegation.
+- Restrict permissions by task scope and expiration.
+- Support delegation revocation and permission-change propagation.
+- Prevent stale permissions from being used by subsequent authorization decisions.
 
-## 3. Revocation and In-Flight Operations
+**Research question:** How can an enterprise ensure that an agent's effective permissions never exceed the authority delegated by its user?
 
-- Define how revocation affects operations that have already passed authorization but have not yet executed.
-- Explore risk-dependent revalidation for sensitive operations.
-- Investigate time-of-check/time-of-use (TOCTOU) vulnerabilities.
-- Explore execution reservations, permission-version checks, and synchronization mechanisms for stronger guarantees.
-- Evaluate how permission revocation works across multiple gateway instances.
+## 2. Policy Management and Advanced Authorization
 
-## 4. Policy Management
+The prototype supports exact-match policies loaded from versioned JSON configuration. More advanced policy capabilities could be introduced carefully.
 
-**Implemented foundation (v0.2):**
+Potential improvements:
 
-- JSON policy configuration using schema version `1.0`.
-- Policy metadata, including policy ID, name, description, and revision.
-- Policy loading and validation before producing a `LoadedPolicy`.
-- Rejection of malformed configurations, unsupported schema versions, invalid metadata, unknown fields, and duplicate rule IDs.
+- Add argument-aware authorization for resource-level restrictions.
+- Explore contextual conditions based on trusted attributes, environment, and time.
+- Associate policy revisions with authorization decisions.
+- Support controlled policy updates, validation, and rollback.
+- Explore alternative policy formats, such as YAML or Cedar.
+- Investigate immutable policy snapshots and safe concurrent policy updates.
 
-**Future extensions:**
+**Research question:** How can policies evolve without introducing unexpected permission expansion or inconsistent authorization decisions?
 
-- Support alternative policy formats, such as YAML, or explore Cedar integration.
-- Add policy validation before activation in a running gateway.
-- Support policy updates without restarting the gateway.
-- Explore immutable policy snapshots for efficient concurrent authorization.
-- Implement atomic policy activation and safe rollback.
-- Define safe behavior for unavailable, malformed, or inconsistent policy configurations.
-- Add policy change history, signing, and review mechanisms.
-- Ensure policy revisions are associated with authorization decisions.
+## 3. Audit Integrity and Operational Reliability
 
-## 5. Audit and Observability
+The current audit logger writes JSONL records locally. It records request events, but does not guarantee tamper resistance, centralized collection, or recovery after uncertain writes.
 
-**Implemented foundation (v0.2):**
+Potential improvements:
 
-- Create structured `AuditRecord` snapshots for authorization decisions.
-- Record request identity, tool, operation, decision, matched rule information, and timestamp.
-- Append records to a local JSONL file.
-- Reuse the timestamp captured in the original `ToolRequest`.
+- Add tamper-evident records using hash chaining or digital signatures.
+- Introduce protected, centralized audit storage.
+- Improve audit durability and recovery behavior.
+- Associate policy revisions and correlation identifiers with audit events.
+- Define safe recovery procedures for uncertain audit and execution outcomes.
+- Test failures across the complete request lifecycle.
 
-**Future extensions:**
+**Research question:** How can the system provide reliable accountability when audit storage or downstream execution becomes unavailable?
 
-- Integrate audit logging into the complete gateway request lifecycle.
-- Record execution outcomes separately from authorization decisions.
-- Investigate durable audit persistence and fail-closed behavior when audit storage is unavailable.
-- Explore tamper-evident audit logs using hash chaining or digital signatures.
-- Add centralized audit collection and protected storage.
-- Include policy revision information in audit records.
-- Add correlation IDs and traceability across agent, gateway, and tool execution.
+## 4. Real Tool Integration and Execution Security
 
-## 6. Human Approval
+The current Gateway uses an in-memory registry and a mock executor. It does not communicate with real MCP servers, APIs, or enterprise services.
 
-- Implement an approval workflow for `RequireApproval`.
-- Display the exact operation and relevant arguments to the reviewer.
-- Bind approval to the specific request so it cannot be reused for a different operation.
-- Add approval expiration and rejection handling.
-- Revalidate authorization before execution after approval.
-- Record approval decisions and reviewer identity in the audit trail.
+Potential improvements:
 
-## 7. Tool Registry and MCP Integration
+- Implement MCP / JSON-RPC and HTTP transport integration.
+- Connect real tool servers and APIs through the Gateway.
+- Validate tool arguments against trusted operation schemas.
+- Introduce secure credential brokering.
+- Add execution-time authorization revalidation for sensitive operations.
+- Define idempotency and recovery behavior for operations with ambiguous outcomes.
+- Test isolation and failure handling across multiple Gateway instances.
 
-- Implement a trusted tool registry.
-- Distinguish unknown tools from known tools with unauthorized operations.
-- Validate tool operations against registered schemas.
-- Implement a mock tool executor before connecting to external systems.
-- Implement an MCP gateway using JSON-RPC.
-- Integrate with actual MCP servers and APIs.
-- Ensure the gateway controls execution rather than merely returning authorization decisions.
-- Define safe behavior when downstream tools fail or return unexpected results.
+**Research question:** How can the Gateway remain the enforcement point when agents interact with real enterprise tools and distributed services?
 
-## 8. Advanced Security and Scalability
+## 5. Advanced Security and Governance
 
+Beyond runtime authorization, additional controls could help organizations manage the security of increasingly complex agent environments.
+
+Potential improvements:
+
+- Per-agent rate limits and execution budgets.
 - Multi-tenant isolation.
-- Rate limits and per-agent execution budgets.
-- Credential brokering so agents do not directly handle enterprise secrets.
 - Concurrency and performance testing.
-- Distributed authorization and revocation consistency.
-- Security testing against malformed requests, privilege escalation, policy conflicts, and unexpected failures.
-- Resilience testing for policy-loading, audit-storage, and downstream execution failures.
+- Security evaluation against privilege escalation, malformed requests, and policy conflicts.
+- Controlled registry updates with integrity verification.
+- Approval expiration and authenticated reviewer identity.
 
-## 9. Security Governance Extension
+### Configuration governance — exploratory direction
 
-Investigate a complementary governance component that checks security consistency across agent configuration artifacts.
+A complementary governance component could inspect agent configuration artifacts, such as prompts, skills, hooks, MCP configurations, and authorization policies.
 
-Potential capabilities:
+It could investigate:
 
-- Inventory prompts, skills, hooks, MCP configurations, and authorization policies.
-- Detect changes that introduce new capabilities or widen permissions.
-- Detect missing coordinated updates between related configuration files.
-- Identify disabled security hooks or removed guardrails.
-- Validate security contracts in CI/CD pipelines.
-- Track configuration changes and their security implications over time.
+- Detecting changes that introduce new capabilities or widen permissions.
+- Identifying removed guardrails or disabled security controls.
+- Checking consistency between related configuration files.
+- Validating security requirements in CI/CD pipelines.
+- Tracking configuration changes and their security implications.
 
-This is a separate governance concern from runtime authorization. It should be explored after the core gateway is functional, rather than expanding the current prototype prematurely.
+This is distinct from runtime authorization: the Gateway controls what an agent can do, while configuration governance examines whether the agent's surrounding security configuration remains trustworthy.
 
 ---
 
-**Scope rule:** These items are research and development opportunities, not promises of production capabilities. Each should be evaluated, prioritized, and supported by a clear security requirement before implementation.
+## Scope principle
+
+Future capabilities should be introduced only when they address a clear security requirement and can be validated through tests or measurable security evaluations.
+
+The priority is not to add as many features as possible. It is to strengthen the guarantees of the existing security boundary before expanding its responsibilities.

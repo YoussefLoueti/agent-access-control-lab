@@ -1,127 +1,144 @@
 # Demo Scenario
 
-## Current implementation status
+## What the prototype demonstrates
 
-The project currently provides the core authorization components and the first v0.2 supporting features.
+Agent Access Control Lab demonstrates how a security layer can control tool requests from AI agents without trusting the agent to make its own authorization decisions.
 
-Implemented:
+The v0.3 prototype connects the main components through a central Gateway:
 
-- Agent identity and request representation.
-- Deterministic policy evaluation with default-deny behavior.
-- JSON policy configuration loading and validation.
-- Policy metadata and revision representation.
-- Audit record creation from a request and its authorization decision.
-- Local JSONL audit logging.
+- Tool registry validates whether a tool and operation are known.
+- Policy engine determines whether the request is allowed, denied, or requires approval.
+- Audit logger records important decisions and outcomes.
+- Approval workflow handles requests requiring human review.
+- Mock executor simulates an approved tool operation.
 
-Not yet implemented:
+No LLM participates in the authorization decision.
 
-- Gateway orchestration connecting all components.
-- Mock MCP server and actual tool execution.
-- Human approval workflow.
-- Live policy reload and atomic policy activation.
-- End-to-end audit integration with tool execution and outcomes.
+## Request lifecycle
 
-The demonstration therefore focuses on the behavior of the individual components and how they fit into the intended architecture. It does not claim to demonstrate a complete production-style gateway.
+A request passes through the following flow:
 
-## Scenario
-
-A simulated agent with the `monitoring` role submits three tool requests. The policy engine evaluates each request against the loaded policy and returns an authorization decision.
-
-The resulting decision can then be converted into an `AuditRecord` and appended to the local JSONL audit file.
+1. The Gateway receives an incoming request and a trusted `AgentIdentity`.
+2. It creates a `ToolRequest` with a generated request ID and timestamp.
+3. The registry checks that the requested tool and operation are supported.
+4. The policy engine evaluates the request against the loaded policy.
+5. The authorization decision is recorded in the audit log.
+6. The Gateway routes the decision:
+   - `Allow`: execute the operation.
+   - `Deny`: reject the request.
+   - `RequireApproval`: wait for a human review.
+7. Execution outcomes and approval decisions are recorded in the audit log.
 
 ```text
-                    policy.json
-                         |
-                         v
-                  Policy Loader
-                         |
-                   Loaded Policy
-                         |
-                         v
-Simulated agent --> ToolRequest
-                         |
-                         v
-                   Policy Engine
-                         |
-                  Authorization Decision
-                         |
-                         v
-                    AuditRecord
-                         |
-                         v
-                    AuditLogger
-                         |
-                         v
-                    audit.jsonl
+Agent Request + Trusted Identity
+               |
+               v
+            Gateway
+               |
+               v
+        Tool Registry
+               |
+         Valid Request?
+          /        \
+        No          Yes
+        |            |
+        v            v
+   Audit Rejection  Policy Engine
+                       |
+                       v
+                Authorization Decision
+                       |
+                       v
+                  Audit Log
+                       |
+                       v
+                 Decision Router
+                 /      |       \
+              Deny    Allow   RequireApproval
+                |       |          |
+                v       v          v
+             Reject  Mock       Human Review
+                     Executor       |
+                        |           v
+                        |      Approval Decision
+                        |           |
+                        |           v
+                        |       Execution
+                        |           |
+                        v           v
+                    Execution Outcome
+                           |
+                           v
+                        Audit Log
 ```
 
-The current demonstration exercises these components separately or through tests. The complete end-to-end orchestration shown above remains future work.
+## Example authorization outcomes
 
-## Authorization examples
+The policy determines the result for each registered operation.
 
-A sample policy can define the following behavior:
+| Scenario                                         | Expected outcome   | Explanation                                       |
+| ------------------------------------------------ | ------------------ | ------------------------------------------------- |
+| Registered operation with a matching Allow rule  | Allow              | The policy permits the request.                   |
+| Registered operation with a matching Deny rule   | Deny               | Explicit denial takes precedence.                 |
+| Registered operation with a RequireApproval rule | RequireApproval    | A human review is required before execution.      |
+| Registered operation with no matching rule       | Deny               | The policy uses default deny.                     |
+| Unknown tool or unsupported operation            | Registry rejection | The request is rejected before policy evaluation. |
 
-| Request               | Role       | Expected result | Reason              |
-| --------------------- | ---------- | --------------- | ------------------- |
-| `ops.read_alerts`     | monitoring | ALLOW           | Matching allow rule |
-| `ops.restart_service` | monitoring | DENY            | `NoMatchingRule`    |
-| `db.delete_database`  | monitoring | DENY            | `ExplicitDeny`      |
+When multiple matching rules apply, the most restrictive effect wins: Deny, then RequireApproval, then Allow.
 
-An optional additional case is a request for an unregistered tool, expected to be denied with `UnknownTool` once tool-registry enforcement is implemented.
+## Mock execution
 
-## Policy configuration
+The current executor provides a controlled demonstration of the execution stage.
 
-The demonstration policy is stored in `policy.json`.
+It supports a simulated `database.read` operation and validates its arguments before returning a mock result.
 
-It includes:
+This demonstrates the separation between authorization and execution:
 
-- Schema version.
-- Policy metadata and revision.
-- Default effect (`deny`).
-- Rules defining role, tool, operation, and effect.
+- The policy engine decides whether the request is permitted.
+- The Gateway controls whether execution can proceed.
+- The executor performs the simulated operation but does not authorize it.
 
-The loader validates the configuration and produces a `LoadedPolicy` containing the validated policy and its metadata.
+**Important:** This is not a real database connection. No external service or enterprise system is contacted.
 
-This demonstrates that policy rules can be changed through configuration rather than requiring changes to the Rust source code.
+## Human approval
 
-## Audit record
+When a policy returns `RequireApproval`, the Gateway creates a pending approval request.
 
-For each authorization decision, the project can create an `AuditRecord` containing:
+The review is associated with the original request ID and its original operation. An approval cannot be reused for another request.
 
-| Field      | Description                                     |
-| ---------- | ----------------------------------------------- |
-| Request ID | Unique identifier for the request               |
-| Timestamp  | Timestamp captured when the request was created |
-| Caller     | Agent identity snapshot, including roles        |
-| Tool       | Requested target system                         |
-| Operation  | Requested action                                |
-| Decision   | `Allow`, `Deny`, or `RequireApproval`           |
-| Reason     | Explanation associated with the decision        |
+The approval lifecycle prevents automatic reuse or repeated execution after a terminal or uncertain state.
 
-The `AuditLogger` serializes the record as JSON and appends it as one line to a local JSONL file.
+Reviewer authentication is not implemented. The current prototype expects the trusted application integrating the Gateway to handle reviewer identity and authentication.
 
-The timestamp comes from the original `ToolRequest`; the logger does not generate a separate timestamp.
+## Audit trail
 
-## Assumptions and limitations
+The local JSONL audit log records important events across the request lifecycle:
 
-- Identity is supplied by the trusted test harness. The simulated agent cannot set or change its own identity or roles.
-- The current identity is test data, not authenticated identity.
-- The authorization engine evaluates policy deterministically; no LLM participates in the authorization decision.
-- Audit records represent authorization decisions, not proof that a tool operation was executed successfully.
-- The current audit logger does not provide tamper-resistant storage.
-- No real enterprise tool or MCP server is contacted by this demonstration.
+- Authorization decisions.
+- Registry rejections.
+- Human review decisions.
+- Execution outcomes.
 
-## Future demonstration
+Each audit record reuses the timestamp from its original `ToolRequest`, rather than generating a separate timestamp.
 
-A later milestone will connect the components through a gateway:
+Audit handling is part of the security flow. Required pre-execution audit failures prevent the Gateway from proceeding. A failure to record an outcome after execution cannot undo an operation that may already have completed.
 
-1. Receive a tool request from an agent.
-2. Resolve the caller's trusted identity.
-3. Validate the requested tool and operation.
-4. Evaluate the loaded policy.
-5. Record the authorization decision.
-6. Allow, deny, or pause for human approval.
-7. Forward permitted requests to a mock MCP server.
-8. Record the execution outcome.
+The current logger is local and does not provide tamper-resistant storage, centralized collection, or guaranteed durable persistence.
 
-This will turn the current component-level demonstration into an integrated security-gateway demonstration.
+## Current limitations
+
+The prototype demonstrates the core authorization and orchestration model, not a production deployment.
+
+- **Identity:** Supplied by trusted application code; authentication is not implemented.
+- **Registry:** In-memory and managed by trusted application code.
+- **Execution:** Simulated through a mock executor.
+- **Approval:** In-memory workflow without authenticated reviewers or persistence.
+- **Audit:** Local JSONL logging without tamper protection or centralized storage.
+- **Transport:** No MCP or HTTP gateway integration yet.
+- **Recovery:** No persistent state or automatic recovery after uncertain audit or execution outcomes.
+
+## Next demonstration milestone
+
+The next major step is connecting the Gateway to real request transports and external tools.
+
+That will allow the project to demonstrate the same authorization boundary across actual agent-to-tool interactions, rather than only through in-process requests and mock execution.
