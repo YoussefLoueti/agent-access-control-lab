@@ -4,7 +4,7 @@ use super::{ApprovalDecision, ApprovalReview, ApprovalStatus};
 
 /// Represents a tool request awaiting or undergoing human approval.
 #[derive(Debug)]
-pub struct PendingApproval {
+pub(crate) struct PendingApproval {
     request: ToolRequest,
     status: ApprovalStatus,
     review: Option<ApprovalReview>,
@@ -35,7 +35,8 @@ impl PendingApproval {
     }
 
     /// Returns the current approval status.
-    pub fn status(&self) -> ApprovalStatus {
+    #[cfg(test)]
+    pub(crate) fn status(&self) -> ApprovalStatus {
         self.status
     }
 

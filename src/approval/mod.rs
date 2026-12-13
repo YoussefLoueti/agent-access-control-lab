@@ -12,6 +12,6 @@ pub use approval_manager::ApprovalManagerError;
 pub use approval_review::ApprovalReview;
 pub use approval_status::ApprovalStatus;
 pub(crate) use pending_request::ApprovalTransitionError;
-pub use pending_request::PendingApproval;
+pub(crate) use pending_request::PendingApproval;
 pub use review_reason::{ReviewReason, ReviewReasonError};
 pub use reviewer::{ReviewerId, ReviewerIdError};
