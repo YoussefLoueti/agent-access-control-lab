@@ -9,7 +9,6 @@ use crate::policy::{LoadedPolicy, PolicyEngine};
 use crate::tools::{
     ExecutionError, ExecutionResult, MockToolExecutor, RegistryLookupError, ToolRegistry,
 };
-
 /// Errors produced while processing a gateway request.
 #[derive(Debug)]
 pub enum GatewayError {

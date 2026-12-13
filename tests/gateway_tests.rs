@@ -326,6 +326,7 @@ fn human_rejection_prevents_execution() {
         .review_request(&request_id, review)
         .expect("Human rejection should be processed");
 
+    assert_eq!(outcome.request_id(), &request_id);
     assert_eq!(outcome.outcome(), &GatewayOutcome::Denied);
     let contents = fs::read_to_string(&audit_path).expect("Audit log should exist");
 
