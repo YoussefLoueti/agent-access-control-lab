@@ -7,7 +7,8 @@ mod review_reason;
 mod reviewer;
 
 pub use approval_decision::ApprovalDecision;
-pub use approval_manager::{ApprovalManager, ApprovalManagerError};
+pub(crate) use approval_manager::ApprovalManager;
+pub use approval_manager::ApprovalManagerError;
 pub use approval_review::ApprovalReview;
 pub use approval_status::ApprovalStatus;
 pub(crate) use pending_request::ApprovalTransitionError;
